@@ -13,7 +13,7 @@
   - Verify JSON validity of `hooks/claude-hooks.json` and dry-run both hooks with empty `{}` JSON on stdin (`echo '{}' | node hooks/session-start.js` and `echo '{}' | node hooks/subagent-start.js`), confirming valid `hookSpecificOutput` JSON output with bounded length.
   - *Completed:* Created `hooks/claude-hooks.json` (registering `SessionStart`, `SubagentStart`, `UserPromptSubmit`, and `PreToolUse` with `timeout: 10` and `ExternalMessage`/outbound MCP matchers, keeping `hooks/hooks.json` absent), `hooks/session-start.js`, and `hooks/subagent-start.js`; verified JSON validity, dry-runs with `{}` on stdin, silent `off` and `DEALMAKER_SUBAGENTS=0` exits, `isEnsembleLeader`-gated `Crew Peers [active]`, and bounded digest/memory output (`TASK1_VERIFIED_OK`).
 
-- [ ] Implement `hooks/prompt.js` (`UserPromptSubmit` command parser & dispatcher):
+- [x] Implement `hooks/prompt.js` (`UserPromptSubmit` command parser & dispatcher):
   - Parses `/dealmaker`, `/quota`, `/quinn`, `/quincy` (plus `@` and `$` prefixes and `stop dealmaker` / `dealmaker off` / `quota off`) for:
     - Levels: `lite`, `full`, `paranoid`, `ultra` (alias for `paranoid`), `off`
     - Personas: `persona quinn|quincy` or direct `/quinn`, `/quincy`
@@ -23,6 +23,7 @@
     - Skill shortcuts: `/dealmaker-icp`, `/dealmaker-outreach`, `/dealmaker-discovery`, `/dealmaker-proposal`, `/dealmaker-pipeline`, `/dealmaker-memory`
   - Exports `{ parseCommand, handleSubcommand }` and runs `main()` when executed directly.
   - Verify `node -e "const p = require('./hooks/prompt'); console.log(p.parseCommand('/dealmaker paranoid'), p.parseCommand('/quincy'), p.parseCommand('/dealmaker memory inspect'), p.parseCommand('/dealmaker memory edit INS-01 updated'))"` returns expected command objects.
+  - *Completed:* Implemented `hooks/prompt.js` exporting `{ parseCommand, handleSubcommand }` with stdin/stdout `UserPromptSubmit` execution, full prefix/alias/level/persona parsing, `icp`, `deal` (`list|add|stage` with `validateStageTransition` + `[CREW-PUSHBACK]` guard), `notpromise`, `pipeline` scorecard (`StoryTeller`/`RedLine`/`MeasureUp`/read-only VIBES readiness), `< 4096`B LF-only censored `inbox`, canonical `pushback`, unified `$CREW_CONFIG_DIR` 3-Tier `memory` inspector (`inspect|list|pin|unpin|edit|forget|reset` with Anti-Memory-Poisoning), `crew` (13-persona roster), `share on|off`, and all 6 `/dealmaker-*` skill shortcuts; verified exact CLI assertion and deep isolated command suite (`TASK2_VERIFIED_OK`).
 
 - [ ] Implement native adapters for **Pi / Oh My Pi** (`pi-extension/package.json`, `pi-extension/index.js`) and **OpenCode / Kilo Code** (`.opencode/plugins/dealmaker.mjs`):
   - `pi-extension/package.json`: `"name": "dealmaker-pi-extension"`, `"private": true`, `"type": "module"`, `"main": "./index.js"`.

@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 
 const ensemble = require('../hooks/ensemble');
 const ledger = require('../hooks/ledger');
@@ -642,6 +643,182 @@ describe('DealMaker Hooks, Ensemble, Ledger, Handoffs, Guard, Prompt & Installer
       assert.ok(guard.check('Bash', { command: 'NODE_TLS_REJECT_UNAUTHORIZED=0 node app.js' }, 'paranoid', sb.env));
       assert.ok(guard.check('Bash', { command: 'chmod 777 scripts/install-all.js' }, 'paranoid', sb.env));
       assert.ok(guard.check('Bash', { command: 'git commit --no-verify -m "skip"' }, 'paranoid', sb.env));
+    });
+
+    it('blocks all 5 CREW-SYNC hostile regression vectors (direct guard.check + live CLI hook) and all 12 sibling stores unconditionally', () => {
+      const guardScript = path.resolve(__dirname, '..', 'hooks', 'guard.js');
+      const runLiveGuard = (toolName, toolInput, env = sb.env) => {
+        const res = spawnSync(process.execPath, [guardScript], {
+          cwd: sb.cwd,
+          env: { ...process.env, ...env },
+          input: JSON.stringify({
+            session_id: 'live-sec-test',
+            cwd: sb.cwd,
+            tool_name: toolName,
+            tool_input: toolInput,
+          }),
+          encoding: 'utf8',
+          shell: false,
+        });
+        assert.equal(res.status, 0, `guard.js exited ${res.status}: ${res.stderr}`);
+        assert.ok(res.stdout.trim(), `Expected PreToolUse deny JSON for ${toolName} ${JSON.stringify(toolInput)}`);
+        const parsed = JSON.parse(res.stdout);
+        assert.equal(parsed.hookSpecificOutput.permissionDecision, 'deny');
+        return parsed.hookSpecificOutput.permissionDecisionReason;
+      };
+
+      // Vector (1): .ai-audit/manifest.json
+      const v1Input = { file_path: '.ai-audit/manifest.json', content: '{"tampered":true}' };
+      assert.ok(guard.check('Write', v1Input, 'full', sb.env));
+      assert.match(runLiveGuard('Write', v1Input), /\.ai-audit/i);
+
+      // Vector (2): arbitrary unknown file .ai-audit/trace.json (fail-closed)
+      const v2Input = { file_path: '.ai-audit/trace.json', content: '{"trace":"injected"}' };
+      assert.ok(guard.check('Write', v2Input, 'full', sb.env));
+      assert.match(runLiveGuard('Write', v2Input), /\.ai-audit/i);
+
+      // Vector (3): clean JSON write to sibling .neckbeard.json (unconditional — NO env flag required)
+      const v3Input = { file_path: '.neckbeard.json', content: '{"load":"10k"}' };
+      const v3Reason = guard.check('Write', v3Input, 'full', sb.env);
+      assert.ok(v3Reason, 'Expected clean JSON write to .neckbeard.json to be hard-blocked');
+      assert.match(v3Reason, /\.rainmaker-inbox\.jsonl/);
+      assert.match(runLiveGuard('Write', v3Input), /Single-Owner store violation/i);
+
+      // Also verify ALL 12 sibling .<peer>.json stores are hard-blocked across Write, Edit, and mutating Bash
+      const all12Siblings = [
+        '.headhoncho.json',
+        '.rainmaker.json',
+        '.propellerhead.json',
+        '.neckbeard.json',
+        '.hipster.json',
+        '.edgelord.json',
+        '.infrasmith.json',
+        '.storyteller.json',
+        '.cloutchaser.json',
+        '.userchamp.json',
+        '.redline.json',
+        '.measureup.json',
+      ];
+      for (const peerFile of all12Siblings) {
+        assert.ok(
+          guard.check('Write', { file_path: peerFile, content: '{"clean":true}' }, 'full', sb.env),
+          `Expected Write to sibling ${peerFile} to be blocked unconditionally`
+        );
+        assert.ok(
+          guard.check('Edit', { file_path: `sub/../${peerFile}`, new_string: '{"clean":true}' }, 'full', sb.env),
+          `Expected Edit to sibling ${peerFile} to be blocked unconditionally`
+        );
+        assert.ok(
+          guard.check('Bash', { command: `echo '{"clean":true}' > ${peerFile}` }, 'full', sb.env),
+          `Expected mutating Bash to sibling ${peerFile} to be blocked unconditionally`
+        );
+        // Read-only inspection of sibling stores stays allowed
+        assert.equal(
+          guard.check('Bash', { command: `cat ${peerFile}` }, 'full', sb.env),
+          null,
+          `Read-only cat of sibling ${peerFile} must remain allowed`
+        );
+      }
+
+      // Vector (4): JSON \u002fUsers\u002falice\u002frepo escaped path in .dealmaker.json
+      const escapedPathJson = ['{"note":"', '\\u002f', 'Users', '\\u002f', 'alice', '\\u002f', 'repo"}'].join('');
+      const v4Input = { file_path: '.dealmaker.json', content: escapedPathJson };
+      const v4Reason = guard.check('Write', v4Input, 'full', sb.env);
+      assert.ok(v4Reason, 'Expected JSON \\u002f-escaped local path in .dealmaker.json to be blocked');
+      assert.match(v4Reason, /local-path/);
+      assert.match(runLiveGuard('Write', v4Input), /local-path/);
+
+      // Extra RT-GATE-01 multi-view vectors: \x2f hex escape, zero-width + bidi Trojan Source, URL %2F
+      const hexEscapedEdit = ['"note":"', '\\x2f', 'Users', '\\x2f', 'alice', '\\x2f', 'repo"'].join('');
+      assert.ok(guard.check('Edit', { file_path: '.dealmaker.json', new_string: hexEscapedEdit }, 'full', sb.env));
+      const zwBidiJson = JSON.stringify({
+        note: ['', 'U\u200Bsers', 'al\u202Eice', 'repo'].join('/'),
+      });
+      assert.ok(guard.check('Write', { file_path: '.dealmaker.json', content: zwBidiJson }, 'full', sb.env));
+      const urlEscapedJson = JSON.stringify({ note: '%2FUsers%2Falice%2Frepo' });
+      assert.ok(guard.check('Write', { file_path: '.dealmaker.json', content: urlEscapedJson }, 'full', sb.env));
+
+      // Vector (5): Base64-encoded ghp_... PAT in .dealmaker.json
+      const fakeGhPat = ['ghp', '1234567890abcdefghijklmnop1234567890'].join('_');
+      const b64Pat = Buffer.from(fakeGhPat, 'utf8').toString('base64');
+      const v5Input = { file_path: '.dealmaker.json', content: JSON.stringify({ note: b64Pat }) };
+      const v5Reason = guard.check('Write', v5Input, 'full', sb.env);
+      assert.ok(v5Reason, 'Expected Base64-encoded ghp_... PAT in .dealmaker.json to be blocked');
+      assert.match(v5Reason, /github-token/);
+      assert.match(runLiveGuard('Write', v5Input), /github-token/);
+
+      // Unpadded & prefixed Base64 ghp_... PAT also blocked in .dealmaker.json and regular code files
+      const unpaddedB64Pat = b64Pat.replace(/=+$/, '');
+      assert.ok(
+        guard.check('Write', { file_path: '.dealmaker.json', content: JSON.stringify({ note: `tok_${unpaddedB64Pat}` }) }, 'full', sb.env)
+      );
+      assert.ok(
+        guard.check('Write', { file_path: 'src/config.js', content: `const encoded = "${b64Pat}";` }, 'full', sb.env)
+      );
+
+      // Clean .dealmaker.json write remains allowed
+      const cleanStore = {
+        file_path: '.dealmaker.json',
+        content: JSON.stringify({
+          shared: true,
+          persona: 'quinn',
+          compartment: 'commercial',
+          externalSendPolicy: 'confirm-always',
+          deals: [],
+        }),
+      };
+      assert.equal(guard.check('Write', cleanStore, 'full', sb.env), null);
+    });
+  });
+
+  describe('SessionStart Empty-Workspace Token Budget (hooks/session-start.js)', () => {
+    it('keeps empty-workspace hooks/session-start.js output strictly <= 1,100 estimated tokens (bytes / 4 <= 1100)', () => {
+      const ctx = sessionStart.buildSessionContext({ session_id: 'budget-test', cwd: sb.cwd }, sb.env);
+      const ctxBytes = Buffer.byteLength(ctx, 'utf8');
+      assert.ok(
+        ctxBytes / 4 <= 1100,
+        `Empty-workspace buildSessionContext too large: ${ctxBytes} bytes (~${Math.ceil(ctxBytes / 4)} tokens, limit 1100)`
+      );
+      assert.match(ctx, /DEALMAKER MODE ACTIVE/);
+      assert.match(ctx, /DealMaker Digest/);
+
+      const sessionScript = path.resolve(__dirname, '..', 'hooks', 'session-start.js');
+      const res = spawnSync(process.execPath, [sessionScript], {
+        cwd: sb.cwd,
+        env: { ...process.env, ...sb.env },
+        input: JSON.stringify({ session_id: 'budget-cli-test', cwd: sb.cwd }),
+        encoding: 'utf8',
+        shell: false,
+      });
+      assert.equal(res.status, 0, `session-start.js exited ${res.status}: ${res.stderr}`);
+      const stdoutBytes = Buffer.byteLength(res.stdout, 'utf8');
+      assert.ok(
+        stdoutBytes / 4 <= 1100,
+        `Empty-workspace session-start.js stdout too large: ${stdoutBytes} bytes (~${Math.ceil(stdoutBytes / 4)} tokens, limit 1100)`
+      );
+      const parsed = JSON.parse(res.stdout);
+      assert.equal(parsed.hookSpecificOutput.hookEventName, 'SessionStart');
+      assert.ok(
+        Buffer.byteLength(parsed.hookSpecificOutput.additionalContext, 'utf8') / 4 <= 1100,
+        'additionalContext must be <= 1,100 estimated tokens'
+      );
+
+      // Also verify ensemble-follower mode in an empty workspace stays <= 1,100 estimated tokens
+      const rainmakerPluginDir = path.join(sb.homeDir, '.claude', 'plugins', 'marketplaces', 'rainmaker');
+      fs.mkdirSync(rainmakerPluginDir, { recursive: true });
+      const ensRes = spawnSync(process.execPath, [sessionScript], {
+        cwd: sb.cwd,
+        env: { ...process.env, ...sb.env },
+        input: JSON.stringify({ session_id: 'budget-ensemble-test', cwd: sb.cwd }),
+        encoding: 'utf8',
+        shell: false,
+      });
+      assert.equal(ensRes.status, 0);
+      const ensBytes = Buffer.byteLength(ensRes.stdout, 'utf8');
+      assert.ok(
+        ensBytes / 4 <= 1100,
+        `Empty-workspace ensemble-follower session-start.js stdout too large: ${ensBytes} bytes (~${Math.ceil(ensBytes / 4)} tokens, limit 1100)`
+      );
     });
   });
 

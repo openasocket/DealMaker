@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="QUOTA QUINCY Avatar (Briefing Light)">
+  <defs>
+    <clipPath id="medallion-quincy-light">
+      <circle cx="256" cy="256" r="218"/>
+    </clipPath>
+  </defs>
+  <rect width="512" height="512" rx="72" fill="#FBF9F5"/>
+  <circle cx="256" cy="256" r="224" fill="#F3EFE6" stroke="#B45309" stroke-width="10"/>
+  <circle cx="256" cy="256" r="208" fill="none" stroke="#D6CCBA" stroke-width="2"/>
+  <g clip-path="url(#medallion-quincy-light)">
+    <text x="242" y="304" text-anchor="middle" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="250" font-weight="700" fill="#B45309" fill-opacity="0.16">C</text>
+    <path d="M104,442 L124,332 Q192,302 256,302 Q320,302 388,332 L408,442 Z" fill="#115E59"/>
+    <polygon points="214,310 298,310 256,426" fill="#FFFFFF"/>
+    <polygon points="196,308 224,312 252,424 202,374" fill="#115E59"/>
+    <polygon points="316,308 288,312 260,424 310,374" fill="#115E59"/>
+    <polygon points="244,316 268,316 274,398 256,422 238,398" fill="#B45309"/>
+       <polygon points="316,368 352,368 342,350" fill="#D97706"/>
+    <rect x="236" y="276" width="40" height="52" rx="14" fill="#E0AE86"/>
+    <path d="M188,214 L190,148 Q256,108 322,148 L324,214 Q256,226 188,214 Z" fill="#111827"/>
+    <ellipse cx="256" cy="226" rx="58" ry="70" fill="#E0AE86"/>
+    <path d="M196,178 Q216,134 256,134 Q306,134 316,178 Q284,158 256,162 Q222,162 196,178 Z" fill="#111827"/>
+    <circle cx="234" cy="222" r="6" fill="#111827"/>
+       <circle cx="278" cy="222" r="6" fill="#111827"/>
+       <rect x="212" y="208" width="38" height="26" rx="6" fill="none" stroke="#111827" stroke-width="4"/>
+       <rect x="262" y="208" width="38" height="26" rx="6" fill="none" stroke="#111827" stroke-width="4"/>
+       <line x1="250" y1="221" x2="262" y2="221" stroke="#111827" stroke-width="4"/>
+    <path d="M240,260 Q256,268 272,258" fill="none" stroke="#8B4F3B" stroke-width="4" stroke-linecap="round"/>
+    <path d="M 186.0,341.0 L 189.5,352.5 L 201.0,356.0 L 189.5,359.5 L 186.0,371.0 L 182.5,359.5 L 171.0,356.0 L 182.5,352.5 Z" fill="#D97706"/>
+  </g>
+  <circle cx="404" cy="108" r="26" fill="#E11D48"/>
+  <path d="M 404.0,93.0 L 407.5,104.5 L 419.0,108.0 L 407.5,111.5 L 404.0,123.0 L 400.5,111.5 L 389.0,108.0 L 400.5,104.5 Z" fill="#FFFFFF"/>
+  <rect x="128" y="438" width="256" height="36" rx="18" fill="#FBF9F5" stroke="#B45309" stroke-width="2.5"/>
+  <text x="256" y="461" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700" letter-spacing="2.4" fill="#111827">QUOTA QUINCY · C✦</text>
+</svg>

@@ -6,11 +6,12 @@
 
 ## Tasks
 
-- [ ] Create `hooks/claude-hooks.json`, `hooks/session-start.js`, and `hooks/subagent-start.js`:
+- [x] Create `hooks/claude-hooks.json`, `hooks/session-start.js`, and `hooks/subagent-start.js`:
   - `hooks/claude-hooks.json`: registers `SessionStart` (`startup|resume|clear|compact` -> `node "${CLAUDE_PLUGIN_ROOT}/hooks/session-start.js"`), `SubagentStart` (`node "${CLAUDE_PLUGIN_ROOT}/hooks/subagent-start.js"`), `UserPromptSubmit` (`node "${CLAUDE_PLUGIN_ROOT}/hooks/prompt.js"`), and `PreToolUse` (`Write|Edit|MultiEdit|NotebookEdit|Bash|ExternalMessage|mcp__.*(?:mail|email|send|slack|linkedin|hubspot|salesforce|crm|outreach|calendar).*` -> `node "${CLAUDE_PLUGIN_ROOT}/hooks/guard.js"`), each with `"timeout": 10`.
   - `hooks/session-start.js`: reads stdin input, resolves level (`readLevel`), writes active level, exits silently on `off`, detects 13-persona Crew ensemble (`detectCrewEnsemble('dealmaker', cwd, process.env)`), loads active persona (`quinn` or `quincy`), formats ensemble-aware rules, appends compact store digest (`formatLedgerContext` `<= 800` tokens / `2400` chars, never dumping raw `.dealmaker.json`) + Deviation-Driven top-K unified `$CREW_CONFIG_DIR` memory injection (`<= 1,500–2,500` tokens / `6000` chars) + `Crew Peers [active]` ONLY when `isEnsembleLeader`, and emits `SessionStart` context.
   - `hooks/subagent-start.js`: honors `DEALMAKER_SUBAGENTS=0`, loads session level and persona, injects compact DealMaker gates (`ICP-Qualified`, `Value-Not-Spam`, `Pipeline-Truth`), `ExternalMessage` confirmation lock, `[CREW-PUSHBACK]` trigger rules, `roadmapDoNotPromise`, compact store digest (`<= 800` tokens), and Deviation-Driven top-K memory slice into spawned child subagents via `SubagentStart`.
   - Verify JSON validity of `hooks/claude-hooks.json` and dry-run both hooks with empty `{}` JSON on stdin (`echo '{}' | node hooks/session-start.js` and `echo '{}' | node hooks/subagent-start.js`), confirming valid `hookSpecificOutput` JSON output with bounded length.
+  - *Completed:* Created `hooks/claude-hooks.json` (registering `SessionStart`, `SubagentStart`, `UserPromptSubmit`, and `PreToolUse` with `timeout: 10` and `ExternalMessage`/outbound MCP matchers, keeping `hooks/hooks.json` absent), `hooks/session-start.js`, and `hooks/subagent-start.js`; verified JSON validity, dry-runs with `{}` on stdin, silent `off` and `DEALMAKER_SUBAGENTS=0` exits, `isEnsembleLeader`-gated `Crew Peers [active]`, and bounded digest/memory output (`TASK1_VERIFIED_OK`).
 
 - [ ] Implement `hooks/prompt.js` (`UserPromptSubmit` command parser & dispatcher):
   - Parses `/dealmaker`, `/quota`, `/quinn`, `/quincy` (plus `@` and `$` prefixes and `stop dealmaker` / `dealmaker off` / `quota off`) for:

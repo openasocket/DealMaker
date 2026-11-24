@@ -1,0 +1,7 @@
+{
+  "name": "dealmaker-pi-extension",
+  "private": true,
+  "description": "B2B ICP targeting, warm and hyper-personalized outreach, discovery prep, objection playbooks, and proposal decks — grounded in shipped reality and explicit outbound confirmation.",
+  "type": "module",
+  "main": "./index.js"
+}

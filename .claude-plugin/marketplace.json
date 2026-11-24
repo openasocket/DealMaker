@@ -1,0 +1,16 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "dealmaker",
+  "description": "B2B ICP targeting, warm and hyper-personalized outreach, discovery prep, objection playbooks, and proposal decks — grounded in shipped reality and explicit outbound confirmation.",
+  "owner": {
+    "name": "dealmaker contributors"
+  },
+  "plugins": [
+    {
+      "name": "dealmaker",
+      "description": "B2B ICP targeting, warm and hyper-personalized outreach, discovery prep, objection playbooks, and proposal decks — grounded in shipped reality and explicit outbound confirmation.",
+      "source": "./",
+      "category": "growth"
+    }
+  ]
+}

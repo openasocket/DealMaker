@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dual-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/hero-dual.png">
+    <img src="assets/hero-dual.png" width="880" alt="DealMaker — Quota Quinn (Quincy &amp; Quinn): B2B Sales &amp; Revenue Closer dual-persona comic-ink portraits">
+  </picture>
+</p>
+
 <h1 align="center">DealMaker — Quota Quinn (Quinn ↔ Quincy)</h1>
 
 <p align="center">

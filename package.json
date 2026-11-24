@@ -1,0 +1,21 @@
+{
+  "name": "dealmaker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "B2B ICP targeting, warm and hyper-personalized outreach, discovery prep, objection playbooks, and proposal decks — grounded in shipped reality and explicit outbound confirmation.",
+  "license": "MIT",
+  "repository": "https://github.com/openasocket/DealMaker",
+  "engines": {
+    "node": ">=18"
+  },
+  "pi": "./pi-extension/index.js",
+  "bin": {
+    "dealmaker-sync": "./scripts/install-all.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "sync": "node scripts/install-all.js",
+    "install:all": "node scripts/install-all.js",
+    "assets:build": "node scripts/build-assets.js"
+  }
+}

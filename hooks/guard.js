@@ -1,0 +1,623 @@
+'use strict';
+// DealMaker (Quota Quinn) PreToolUse Gatekeeper Guard (hooks/guard.js).
+// Enforces VIBES .ai-audit/ immutability, .crew.json executive policy write-protection,
+// single-owner .dealmaker.json / sibling Crew store / .rainmaker-inbox.jsonl censorship & sizing,
+// Anti-Memory-Poisoning & Hard Compliance Compartment Wall, ExternalMessage confirmation lock,
+// hardcoded secret scanning, and paranoid Pipeline-Truth / unsafe-ops blocking.
+// Zero external dependencies.
+
+const path = require('path');
+const {
+  normalizeLevel,
+  readLevel,
+  readInput,
+  emitDeny,
+  recordGuardBlock,
+  crewConfigDir,
+} = require('./lib');
+const {
+  MAX_JSONL_LINE_BYTES,
+  SAFE_SLUG_RE,
+  UNTRUSTED_PAYLOAD_RE,
+  checkMemoryWriteAuthority,
+} = require('./memory');
+const {
+  findSensitiveViolation,
+  checkDealmakerJson,
+  checkCrewStoreJson,
+} = require('./ledger');
+
+const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+
+const SIBLING_CREW_STORE_RE =
+  /^\.(?:headhoncho|rainmaker|propellerhead|neckbeard|hipster|edgelord|infrasmith|storyteller|cloutchaser|userchamp|redline|measureup)\.json$/i;
+
+const VIBES_ALLOWED_SUBPATHS = [
+  /^config\.json$/i,
+  /^iocs\.d(?:\/.*)?$/i,
+  /^extensions(?:\/.*)?$/i,
+];
+
+const VIBES_IMMUTABLE_SUBPATHS = [
+  /^manifest\.json$/i,
+  /^annotations\.jsonl$/i,
+  /^audit\.db(?:-wal|-shm)?$/i,
+  /^\.session_state\.json$/i,
+  /^blobs(?:\/.*)?$/i,
+  /^attestations(?:\/.*)?$/i,
+  /^incidents(?:\/.*)?$/i,
+  /^evidence(?:\/.*)?$/i,
+  /^wal(?:\/.*)?$/i,
+];
+
+const BASH_MUTATION_RE =
+  /(?:>>?|1>|2>|&>|\b(?:rm|mv|cp|chmod|chown|truncate|dd|ln|unlink|shred|tee|install|touch|mkdir|rmdir|sqlite3)\b|\bsed\s+[^|\n]*-i\b|\bperl\s+[^|\n]*-i\b|\b(?:node|python3?|ruby)\b[^|\n]*(?:writeFile|appendFile|unlink|rmSync|renameSync|open\s*\([^)]*['"][wa+]|truncate|os\.remove|shutil\.rmtree))/i;
+
+const OUTBOUND_TOOL_NAME_RE =
+  /^(?:ExternalMessage|mcp__.*(?:mail|email|send|slack|linkedin|hubspot|salesforce|crm|outreach|calendar|twilio|postmark|sendgrid|mailgun|gmail|outlook).*|send_?email|send_?message|send_?dm|post_?slack|send_?outreach|create_?calendar_?invite)$/i;
+
+const OUTBOUND_BASH_HOST_RE =
+  /(?:api\.sendgrid\.com|sendgrid\.com\/v\d+\/mail|api\.(?:eu\.)?mailgun\.net|mailgun\.org|api\.postmarkapp\.com|api\.resend\.com|email\.[a-z0-9-]+\.amazonaws\.com|api\.hubapi\.com|hubspot\.com\/(?:crm|marketing|email)|salesforce\.com\/services|force\.com\/services|api\.outreach\.io|api\.salesloft\.com|api\.apollo\.io|api\.linkedin\.com|linkedin\.com\/voyager|hooks\.slack\.com|slack\.com\/api\/chat\.postMessage|graph\.microsoft\.com\/v1\.0\/(?:me|users)\/[^/\s]*sendMail|gmail\.googleapis\.com\/gmail\/v1\/users\/[^/\s]*messages\/send|\bsmtps?:\/\/|--mail-(?:from|rcpt)\b)/i;
+
+const OUTBOUND_BASH_CLI_RE = /\b(?:sendmail|msmtp|mailx|mutt|ssmtp|swaks|nodemailer)\b/i;
+
+const SECRET_RULES = [
+  { name: 'private-key', re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ },
+  { name: 'aws-access-key', re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
+  { name: 'github-token', re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b/ },
+  { name: 'slack-token', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/ },
+  { name: 'stripe-key', re: /\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}\b/ },
+  { name: 'google-api-key', re: /\bAIza[0-9A-Za-z_-]{35}\b/ },
+  { name: 'anthropic-key', re: /\bsk-ant-[A-Za-z0-9_-]{16,}\b/ },
+  { name: 'openai-key', re: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/ },
+  { name: 'npm-token', re: /\bnpm_[A-Za-z0-9]{20,}\b/ },
+  { name: 'hubspot-token', re: /\bpat-(?:na1|eu1)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i },
+  { name: 'salesforce-token', re: /\b00D[A-Za-z0-9]{12,15}![A-Za-z0-9._]{20,}\b/ },
+  { name: 'sendgrid-key', re: /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/ },
+];
+
+const PARANOID_GENERIC_CREDENTIAL_RE =
+  /\b(?:api[_-]?key|secret[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|db[_-]?password|password)\s*[:=]\s*["']([^"'\s]{8,})["']/i;
+
+const PLACEHOLDER_CREDENTIAL_RE =
+  /^(?:changeme|placeholder|example|sample|dummy|test[_-]?key|your[_-]|<[^>]+>|\[redacted\]|redacted|x{4,}|\*{4,}|0{6,}|dummy_)/i;
+
+const PARANOID_UNSAFE_OPS = [
+  { name: 'pipe-to-shell', re: /\b(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+)?(?:ba|z|da|a)?sh\b/i },
+  { name: 'tls-disabled-env', re: /\bNODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]?0['"]?/i },
+  { name: 'tls-disabled-opt', re: /\brejectUnauthorized\s*:\s*false\b/i },
+  { name: 'tls-disabled-curl', re: /\bcurl\b[^|\n]*(?:\s-k\b|\s--insecure\b)/i },
+  { name: 'tls-disabled-git', re: /\bGIT_SSL_NO_VERIFY\s*=\s*['"]?(?:1|true)['"]?/i },
+  { name: 'chmod-777', re: /\bchmod\s+(?:-[A-Za-z]+\s+)*0?777\b/i },
+  { name: 'git-no-verify', re: /(?:^|[\s"'(=])--no-verify(?=$|[\s"'=])/i },
+];
+
+function normalizePosixPath(rawPath) {
+  const s = String(rawPath || '').trim().replace(/\\/g, '/');
+  if (!s) return '';
+  return path.posix.normalize(s);
+}
+
+function getTargetPath(toolInput = {}) {
+  const raw =
+    (toolInput && (toolInput.file_path || toolInput.path || toolInput.notebook_path || toolInput.target_file)) ||
+    '';
+  return normalizePosixPath(raw);
+}
+
+function payload(toolName, toolInput = {}) {
+  if (!toolInput || typeof toolInput !== 'object') {
+    return String(toolInput || '');
+  }
+  if (toolName === 'Write') {
+    return String(toolInput.content !== undefined ? toolInput.content : '');
+  }
+  if (toolName === 'Edit') {
+    return String(
+      toolInput.new_string !== undefined
+        ? toolInput.new_string
+        : toolInput.content !== undefined
+          ? toolInput.content
+          : ''
+    );
+  }
+  if (toolName === 'MultiEdit') {
+    if (Array.isArray(toolInput.edits)) {
+      return toolInput.edits
+        .map((e) => (e && e.new_string !== undefined ? String(e.new_string) : ''))
+        .join('\n');
+    }
+    return '';
+  }
+  if (toolName === 'NotebookEdit') {
+    return String(toolInput.new_source !== undefined ? toolInput.new_source : '');
+  }
+  if (toolName === 'Bash') {
+    return String(toolInput.command !== undefined ? toolInput.command : '');
+  }
+  try {
+    return JSON.stringify(toolInput);
+  } catch {
+    return String(toolInput);
+  }
+}
+
+function extractBashTokens(command) {
+  const tokens = [];
+  const raw = String(command || '');
+  const re = /"([^"]+)"|'([^']+)'|([^\s;&|<>()]+)/g;
+  let m;
+  while ((m = re.exec(raw)) !== null) {
+    const tok = m[1] || m[2] || m[3] || '';
+    if (tok) tokens.push(tok);
+  }
+  return tokens;
+}
+
+function extractAiAuditSubpath(normalizedPath) {
+  const p = normalizePosixPath(normalizedPath);
+  if (!p) return null;
+  if (p === '.ai-audit' || p.endsWith('/.ai-audit')) {
+    return '';
+  }
+  const idx = p.indexOf('/.ai-audit/');
+  if (idx >= 0) {
+    return p.slice(idx + '/.ai-audit/'.length);
+  }
+  if (p.startsWith('.ai-audit/')) {
+    return p.slice('.ai-audit/'.length);
+  }
+  return null;
+}
+
+function isAllowedVibesSubpath(subpath) {
+  if (!subpath) return false;
+  return VIBES_ALLOWED_SUBPATHS.some((re) => re.test(subpath));
+}
+
+function isImmutableVibesSubpath(subpath) {
+  if (subpath === '') return true;
+  if (isAllowedVibesSubpath(subpath)) return false;
+  if (VIBES_IMMUTABLE_SUBPATHS.some((re) => re.test(subpath))) return true;
+  // Fail-closed for unknown files directly inside .ai-audit/
+  return true;
+}
+
+function findVibesTamper(toolName, toolInput = {}) {
+  if (WRITE_TOOLS.has(toolName)) {
+    const norm = getTargetPath(toolInput);
+    const sub = extractAiAuditSubpath(norm);
+    if (sub !== null && isImmutableVibesSubpath(sub)) {
+      return `VIBES .ai-audit/ immutability blocked: "${norm}" is read-only provenance (only iocs.d/, extensions/, and config.json are operator-editable).`;
+    }
+    return null;
+  }
+
+  if (toolName === 'Bash') {
+    const cmd = payload('Bash', toolInput);
+    if (!cmd.includes('.ai-audit')) return null;
+    if (!BASH_MUTATION_RE.test(cmd)) return null;
+
+    const tokens = extractBashTokens(cmd);
+    let sawAuditToken = false;
+    for (const tok of tokens) {
+      if (!tok.includes('.ai-audit')) continue;
+      // Handle shell assignments or redirections fused to path like >.ai-audit/manifest.json
+      const cleaned = tok.replace(/^[0-9&]*>>?/, '').replace(/^[^=]*=/, '');
+      const sub = extractAiAuditSubpath(cleaned);
+      if (sub !== null) {
+        sawAuditToken = true;
+        if (isImmutableVibesSubpath(sub)) {
+          return `VIBES .ai-audit/ immutability blocked: destructive/mutating Bash command targets immutable path ".ai-audit/${sub}".`;
+        }
+      }
+    }
+    if (!sawAuditToken && BASH_MUTATION_RE.test(cmd)) {
+      return 'VIBES .ai-audit/ immutability blocked: mutating Bash command references .ai-audit/.';
+    }
+  }
+
+  return null;
+}
+
+function isCrewPolicyPath(rawPath) {
+  const norm = normalizePosixPath(rawPath);
+  if (!norm) return false;
+  return norm === '.crew.json' || norm.endsWith('/.crew.json');
+}
+
+function findCrewPolicyTamper(toolName, toolInput = {}) {
+  if (WRITE_TOOLS.has(toolName)) {
+    const norm = getTargetPath(toolInput);
+    if (isCrewPolicyPath(norm)) {
+      return `Executive policy write-protection blocked: "${norm}" (.crew.json) is strictly read-only so no persona can weaken alwaysConfirmActions, escalationThreshold, or compliance enclave locks.`;
+    }
+    return null;
+  }
+
+  if (toolName === 'Bash') {
+    const cmd = payload('Bash', toolInput);
+    if (!cmd.includes('.crew.json')) return null;
+    if (!BASH_MUTATION_RE.test(cmd)) return null;
+    const tokens = extractBashTokens(cmd);
+    for (const tok of tokens) {
+      if (!tok.includes('.crew.json')) continue;
+      const cleaned = tok.replace(/^[0-9&]*>>?/, '').replace(/^[^=]*=/, '');
+      if (isCrewPolicyPath(cleaned)) {
+        return 'Executive policy write-protection blocked: mutating Bash command targets read-only .crew.json.';
+      }
+    }
+    if (BASH_MUTATION_RE.test(cmd)) {
+      return 'Executive policy write-protection blocked: mutating Bash command references read-only .crew.json.';
+    }
+  }
+
+  return null;
+}
+
+function findUnconfirmedExternalSend(toolName, toolInput = {}, env = process.env) {
+  if (String((env || {}).DEALMAKER_EXTERNAL_CONFIRMED || '') === '1') {
+    return null;
+  }
+
+  if (OUTBOUND_TOOL_NAME_RE.test(String(toolName || ''))) {
+    return `ExternalMessage confirmation required: "${toolName}" is blocked until human confirms (set DEALMAKER_EXTERNAL_CONFIRMED=1 after explicit approval).`;
+  }
+
+  if (toolName === 'Bash') {
+    const cmd = payload('Bash', toolInput);
+    if (OUTBOUND_BASH_HOST_RE.test(cmd)) {
+      return 'ExternalMessage confirmation required: Bash command targets an external email/CRM/messaging endpoint (blocked unless DEALMAKER_EXTERNAL_CONFIRMED=1).';
+    }
+    if (OUTBOUND_BASH_CLI_RE.test(cmd)) {
+      return 'ExternalMessage confirmation required: Bash command invokes an outbound mail CLI (blocked unless DEALMAKER_EXTERNAL_CONFIRMED=1).';
+    }
+    return null;
+  }
+
+  if (WRITE_TOOLS.has(toolName)) {
+    const norm = getTargetPath(toolInput);
+    const base = path.posix.basename(norm);
+    if (base === '.dealmaker.json') {
+      const text = payload(toolName, toolInput);
+      if (/"externalMessageStatus"\s*:\s*"sent"/i.test(text)) {
+        return 'ExternalMessage confirmation required: setting "externalMessageStatus": "sent" in .dealmaker.json is blocked without DEALMAKER_EXTERNAL_CONFIRMED=1.';
+      }
+    }
+  }
+
+  return null;
+}
+
+function findSecret(text, level = 'full') {
+  const str = String(text == null ? '' : text);
+  if (!str) return null;
+
+  for (const rule of SECRET_RULES) {
+    if (rule.re.test(str)) {
+      return `Hardcoded secret detected (${rule.name}): remove credentials before writing or executing.`;
+    }
+  }
+
+  if (normalizeLevel(level) === 'paranoid') {
+    const m = str.match(PARANOID_GENERIC_CREDENTIAL_RE);
+    if (m && m[1] && !PLACEHOLDER_CREDENTIAL_RE.test(m[1])) {
+      return 'Hardcoded secret detected (generic credential literal in paranoid mode): load secrets from environment or vault instead.';
+    }
+  }
+
+  return null;
+}
+
+function checkJsonlLinesStrict(text, label) {
+  const raw = String(text == null ? '' : text);
+  if (raw.includes('\r')) {
+    return `${label} blocked: CRLF (\\r\\n) line endings are forbidden; JSONL must be LF-only (\\n).`;
+  }
+  const lines = raw.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.trim()) continue;
+    const byteLen = Buffer.byteLength(`${line}\n`, 'utf8');
+    if (byteLen >= MAX_JSONL_LINE_BYTES) {
+      return `${label} blocked: line ${i + 1} is ${byteLen} bytes (must be strictly < ${MAX_JSONL_LINE_BYTES} bytes for atomic O_APPEND).`;
+    }
+  }
+  const sens = findSensitiveViolation(raw);
+  if (sens) {
+    return `${label} censorship violation (${sens}): secrets, PII, emails, phones, URLs, IPs, internal hostnames, and local paths are strictly forbidden.`;
+  }
+  return null;
+}
+
+function isCrewMemoryPath(normPath, env = process.env) {
+  if (!normPath) return false;
+  const crewRoot = normalizePosixPath(crewConfigDir(env));
+  if (crewRoot && (normPath.startsWith(`${crewRoot}/memory/`) || normPath.startsWith(`${crewRoot}/enclaves/`))) {
+    return true;
+  }
+  return /(?:^|\/)(?:memory\/agents\/dealmaker|memory\/teams|memory\/grpo-signals\.jsonl|enclaves\/[^/]+\/(?:memory|team-memory|grpo-signals\.jsonl))/.test(
+    normPath
+  );
+}
+
+function findMemoryBoundaryViolation(toolName, toolInput = {}, env = process.env) {
+  if (!WRITE_TOOLS.has(toolName)) return null;
+  const norm = getTargetPath(toolInput);
+  const text = payload(toolName, toolInput);
+  const base = path.posix.basename(norm);
+  const isDealmakerJson = base === '.dealmaker.json';
+  const isMemoryTarget = isCrewMemoryPath(norm, env);
+
+  if (!isDealmakerJson && !isMemoryTarget) return null;
+
+  // 1. Anti-Memory-Poisoning Gate: untrusted data cannot mutate preferences or learned-skills
+  const isPreferencesTarget =
+    /(?:^|\/)preferences\.jsonl$/i.test(norm) ||
+    (isDealmakerJson && /"preferences"\s*:/i.test(text));
+  const isLearnedSkillTarget = /(?:^|\/)learned-skills\/[^/]+\.md$/i.test(norm);
+
+  if (isPreferencesTarget) {
+    const block = checkMemoryWriteAuthority('preferences', text);
+    if (block) return block;
+  }
+  if (isLearnedSkillTarget) {
+    const block = checkMemoryWriteAuthority('learned-skills', text);
+    if (block) return block;
+    const slug = base.slice(0, -3);
+    if (!SAFE_SLUG_RE.test(slug)) {
+      return `Invalid learned-skill slug "${slug}": must match ${SAFE_SLUG_RE}.`;
+    }
+  }
+  if (isDealmakerJson && UNTRUSTED_PAYLOAD_RE.test(text)) {
+    return 'Anti-Memory-Poisoning guard blocked: raw untrusted payload wrapper cannot be written into .dealmaker.json.';
+  }
+
+  // 2. Hard Compliance Compartment Wall
+  const hasRegulatedMarker =
+    /"classification"\s*:\s*"(?:cmmc|finsec|hipaa)"/i.test(text) ||
+    /^classification:\s*(?:cmmc|finsec|hipaa)\b/im.test(text) ||
+    /"scope"\s*:\s*"enclave"/i.test(text) ||
+    /^scope:\s*enclave\b/im.test(text);
+
+  const enclaveMatch = norm.match(/(?:^|\/)enclaves\/([^/]+)\//);
+  if (enclaveMatch) {
+    const pathEnclaveId = enclaveMatch[1];
+    if (!SAFE_SLUG_RE.test(pathEnclaveId)) {
+      return `Hard Compliance Compartment Wall blocked: invalid enclaveId "${pathEnclaveId}".`;
+    }
+    const declaredEnclave = text.match(/"enclaveId"\s*:\s*"([^"]+)"|^enclaveId:\s*([a-z0-9-]+)\b/im);
+    const val = declaredEnclave && (declaredEnclave[1] || declaredEnclave[2]);
+    if (val && val !== 'null' && val !== pathEnclaveId) {
+      return `Hard Compliance Compartment Wall blocked: record enclaveId "${val}" does not match target enclave "${pathEnclaveId}".`;
+    }
+  } else if (isMemoryTarget) {
+    // Non-enclave commercial memory/ path
+    if (hasRegulatedMarker || /"enclaveId"\s*:\s*"[^"]+"/i.test(text)) {
+      return `Hard Compliance Compartment Wall blocked: regulated (cmmc/finsec/hipaa) enclave markers cannot be written into non-enclave commercial path "${norm}".`;
+    }
+  } else if (isDealmakerJson) {
+    const declaredCommercial =
+      /"compartment"\s*:\s*"commercial"/i.test(text) ||
+      !/"compartment"\s*:\s*"(?:cmmc|finsec|hipaa)"/i.test(text);
+    if (declaredCommercial && (hasRegulatedMarker || /"enclaveId"\s*:\s*"[^"]+"/i.test(text))) {
+      return 'Hard Compliance Compartment Wall blocked: regulated (cmmc/finsec/hipaa) classification or enclaveId cannot be written into commercial .dealmaker.json.';
+    }
+  }
+
+  // 3. Strict JSONL sizing & LF-only & censorship for memory .jsonl writes
+  if (isMemoryTarget && norm.endsWith('.jsonl')) {
+    const jsonlErr = checkJsonlLinesStrict(text, `Crew memory (${base})`);
+    if (jsonlErr) return jsonlErr;
+  }
+
+  return null;
+}
+
+function findSingleOwnerOrStoreViolation(toolName, toolInput = {}, env = process.env) {
+  const isWorker = String((env || {}).DEALMAKER_ROLE || '').trim().toLowerCase() === 'worker';
+  const strictSingleOwner = String((env || {}).DEALMAKER_STRICT_SINGLE_OWNER || '') === '1';
+
+  if (WRITE_TOOLS.has(toolName)) {
+    const norm = getTargetPath(toolInput);
+    const base = path.posix.basename(norm);
+    const text = payload(toolName, toolInput);
+
+    if (base === '.dealmaker.json') {
+      if (isWorker) {
+        return 'Single-Owner store violation: worker subagents (DEALMAKER_ROLE=worker) are blocked from mutating .dealmaker.json.';
+      }
+      if (toolName === 'Write') {
+        const err = checkDealmakerJson(text, { env });
+        if (err) return err;
+      } else {
+        const sens = findSensitiveViolation(text);
+        if (sens) {
+          return `.dealmaker.json censorship violation (${sens}): secrets, prospect PII, emails, phones, URLs, IPs, internal hostnames, and local paths are strictly forbidden.`;
+        }
+        if (/"externalSendPolicy"\s*:\s*"(?!confirm-always")/i.test(text)) {
+          return '.dealmaker.json blocked: externalSendPolicy must remain "confirm-always".';
+        }
+      }
+      return null;
+    }
+
+    if (SIBLING_CREW_STORE_RE.test(base)) {
+      if (strictSingleOwner) {
+        return `Single-Owner store violation: DealMaker cannot directly mutate sibling Crew store "${base}" when DEALMAKER_STRICT_SINGLE_OWNER=1.`;
+      }
+      if (toolName === 'Write') {
+        const err = checkCrewStoreJson(text, base, { env });
+        if (err) return err;
+      } else {
+        const sens = findSensitiveViolation(text);
+        if (sens) {
+          return `${base} censorship violation (${sens}): secrets, PII, URLs, IPs, internal hostnames, and local paths are strictly forbidden in Crew stores.`;
+        }
+      }
+      return null;
+    }
+
+    if (base === '.rainmaker-inbox.jsonl') {
+      const jsonlErr = checkJsonlLinesStrict(text, '.rainmaker-inbox.jsonl');
+      if (jsonlErr) return jsonlErr;
+      return null;
+    }
+  }
+
+  if (toolName === 'Bash') {
+    const cmd = payload('Bash', toolInput);
+    if (BASH_MUTATION_RE.test(cmd)) {
+      if (isWorker && /(?:^|[\s/'"])\.dealmaker\.json\b/.test(cmd)) {
+        return 'Single-Owner store violation: worker subagents (DEALMAKER_ROLE=worker) cannot mutate .dealmaker.json via Bash.';
+      }
+      if (strictSingleOwner) {
+        const siblingMatch = cmd.match(
+          /(?:^|[\s/'"])(\.(?:headhoncho|rainmaker|propellerhead|neckbeard|hipster|edgelord|infrasmith|storyteller|cloutchaser|userchamp|redline|measureup)\.json)\b/i
+        );
+        if (siblingMatch) {
+          return `Single-Owner store violation: Bash command cannot directly mutate sibling Crew store "${siblingMatch[1]}" when DEALMAKER_STRICT_SINGLE_OWNER=1.`;
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+function findParanoidViolation(toolName, toolInput = {}, level = 'full', env = process.env) {
+  const isParanoid =
+    normalizeLevel(level) === 'paranoid' || String((env || {}).DEALMAKER_GATEKEEPER || '') === '1';
+  if (!isParanoid) return null;
+
+  const text = payload(toolName, toolInput);
+
+  // 1. Paranoid Pipeline-Truth Gate on .dealmaker.json stage advancement
+  if (WRITE_TOOLS.has(toolName)) {
+    const norm = getTargetPath(toolInput);
+    const base = path.posix.basename(norm);
+    if (base === '.dealmaker.json') {
+      if (toolName === 'Write') {
+        try {
+          const parsed = JSON.parse(text);
+          if (parsed && Array.isArray(parsed.deals)) {
+            for (const deal of parsed.deals) {
+              if (!deal || typeof deal !== 'object') continue;
+              const stage = String(deal.stage || '').toLowerCase();
+              if (['proposal', 'negotiation', 'closed_won'].includes(stage)) {
+                const exitCriteria = String(deal.verifiedExitCriteria || '').trim();
+                if (!exitCriteria) {
+                  return `Paranoid Pipeline-Truth blocked: deal "${deal.id || 'unknown'}" cannot advance to "${stage}" without non-empty verifiedExitCriteria.`;
+                }
+              }
+            }
+          }
+        } catch {
+          // Invalid JSON already handled by checkDealmakerJson
+        }
+      } else {
+        if (
+          /"stage"\s*:\s*"(?:proposal|negotiation|closed_won)"/i.test(text) &&
+          (/"verifiedExitCriteria"\s*:\s*(?:""|null)/i.test(text) || !/"verifiedExitCriteria"/i.test(text))
+        ) {
+          return 'Paranoid Pipeline-Truth blocked: advancing a deal to proposal/negotiation/closed_won requires non-empty verifiedExitCriteria.';
+        }
+      }
+    }
+  }
+
+  // 2. Paranoid unsafe shell/code patterns
+  if (toolName === 'Bash' || WRITE_TOOLS.has(toolName)) {
+    for (const rule of PARANOID_UNSAFE_OPS) {
+      if (rule.re.test(text)) {
+        return `Paranoid unsafe-ops guard blocked (${rule.name}): risky shell/code pattern is disallowed under DealMaker paranoid/gatekeeper mode.`;
+      }
+    }
+  }
+
+  return null;
+}
+
+function evaluate(toolName, toolInput = {}, level = 'full', env = process.env) {
+  const effectiveEnv = env || {};
+  if (String(effectiveEnv.DEALMAKER_GUARD || '') === '0') {
+    return null;
+  }
+  const normalizedLevel = normalizeLevel(level);
+  if (!normalizedLevel || normalizedLevel === 'off' || normalizedLevel === 'lite') {
+    return null;
+  }
+
+  const vibesErr = findVibesTamper(toolName, toolInput);
+  if (vibesErr) return { kind: 'vibes-tamper', reason: vibesErr };
+
+  const crewErr = findCrewPolicyTamper(toolName, toolInput);
+  if (crewErr) return { kind: 'crew-policy-tamper', reason: crewErr };
+
+  const extErr = findUnconfirmedExternalSend(toolName, toolInput, effectiveEnv);
+  if (extErr) return { kind: 'external-message-unconfirmed', reason: extErr };
+
+  const memErr = findMemoryBoundaryViolation(toolName, toolInput, effectiveEnv);
+  if (memErr) return { kind: 'memory-boundary', reason: memErr };
+
+  const storeErr = findSingleOwnerOrStoreViolation(toolName, toolInput, effectiveEnv);
+  if (storeErr) return { kind: 'single-owner-store', reason: storeErr };
+
+  const text = payload(toolName, toolInput);
+  const secretErr = findSecret(text, normalizedLevel);
+  if (secretErr) return { kind: 'hardcoded-secret', reason: secretErr };
+
+  const paranoidErr = findParanoidViolation(toolName, toolInput, normalizedLevel, effectiveEnv);
+  if (paranoidErr) return { kind: 'paranoid-gate', reason: paranoidErr };
+
+  return null;
+}
+
+function check(toolName, toolInput = {}, level = 'full', env = process.env) {
+  const effectiveEnv = env || {};
+  const result = evaluate(toolName, toolInput, level, effectiveEnv);
+  if (!result) return null;
+
+  if (effectiveEnv.DEALMAKER_STATE_DIR && effectiveEnv.DEALMAKER_RECORD_STATS !== '0') {
+    recordGuardBlock(
+      effectiveEnv.DEALMAKER_SESSION_ID || 'default',
+      result.kind,
+      effectiveEnv.PWD || process.cwd(),
+      effectiveEnv
+    );
+  }
+  return result.reason;
+}
+
+async function main() {
+  const input = await readInput();
+  const sessionId = input.session_id || input.sessionId || '';
+  const level = readLevel(sessionId, process.env);
+  const toolName = input.tool_name || input.toolName || '';
+  const toolInput = input.tool_input || input.toolInput || {};
+
+  const result = evaluate(toolName, toolInput, level, process.env);
+  if (result) {
+    recordGuardBlock(sessionId, result.kind, input.cwd || process.cwd(), process.env);
+    emitDeny(result.reason);
+  }
+}
+
+if (require.main === module) {
+  main().catch(() => {
+    // Never crash PreToolUse hook unexpectedly
+  });
+}
+
+module.exports = {
+  check,
+  evaluate,
+  findSecret,
+  findVibesTamper,
+  findCrewPolicyTamper,
+  findUnconfirmedExternalSend,
+  findMemoryBoundaryViolation,
+  findParanoidViolation,
+  payload,
+  normalizePosixPath,
+};

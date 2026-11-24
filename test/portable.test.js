@@ -254,6 +254,7 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
       '[CREW-PUSHBACK',
       '[CREW-SYNC]',
       '[DEALMAKER-DEAL]',
+      'Grounded Candor (Anti-Sycophancy)',
       'Crew Spark',
       '$CREW_CONFIG_DIR',
     ];

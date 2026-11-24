@@ -83,12 +83,15 @@ function buildSessionContext(input = {}, env = process.env) {
   const ensembleInfo = detectCrewEnsemble('dealmaker', cwd, env);
 
   const blocks = [formatEnsembleRules(rules(level, persona), ensembleInfo)];
+  const hasPersistedLedger =
+    fs.existsSync(sharedLedgerFile(cwd)) || fs.existsSync(localLedgerFile(cwd, env));
 
   try {
     const digest = formatLedgerContext(cwd, env, {
-      isEnsembleLeader: Boolean(ensembleInfo.isEnsembleLeader),
+      isEnsembleLeader: Boolean(ensembleInfo.isEnsembleLeader && ensembleInfo.isEnsemble),
       installedPeers: ensembleInfo.installedPeers,
       includeMemory: false,
+      compactEmpty: !hasPersistedLedger,
       maxChars: DIGEST_CHAR_BUDGET,
     });
     if (digest) {
@@ -107,7 +110,7 @@ function buildSessionContext(input = {}, env = process.env) {
       env,
       maxChars: INJECTION_CHAR_BUDGET,
     });
-    if (mem && mem.text) {
+    if (mem && mem.text && Array.isArray(mem.items) && mem.items.length > 0) {
       blocks.push(mem.text.slice(0, INJECTION_CHAR_BUDGET));
     }
   } catch {

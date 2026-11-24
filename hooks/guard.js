@@ -24,13 +24,16 @@ const {
 const {
   findSensitiveViolation,
   checkDealmakerJson,
-  checkCrewStoreJson,
+  buildInspectionViews,
 } = require('./ledger');
 
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
 const SIBLING_CREW_STORE_RE =
   /^\.(?:headhoncho|rainmaker|propellerhead|neckbeard|hipster|edgelord|infrasmith|storyteller|cloutchaser|userchamp|redline|measureup)\.json$/i;
+
+const SIBLING_CREW_STORE_BASH_RE =
+  /(?:^|[\s/'"=>(,:])(\.(?:headhoncho|rainmaker|propellerhead|neckbeard|hipster|edgelord|infrasmith|storyteller|cloutchaser|userchamp|redline|measureup)\.json)(?:$|[\s/'"=);:,])/i;
 
 const VIBES_ALLOWED_SUBPATHS = [
   /^config\.json$/i,
@@ -63,17 +66,17 @@ const OUTBOUND_BASH_CLI_RE = /\b(?:sendmail|msmtp|mailx|mutt|ssmtp|swaks|nodemai
 
 const SECRET_RULES = [
   { name: 'private-key', re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ },
-  { name: 'aws-access-key', re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
-  { name: 'github-token', re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b/ },
-  { name: 'slack-token', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/ },
-  { name: 'stripe-key', re: /\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}\b/ },
-  { name: 'google-api-key', re: /\bAIza[0-9A-Za-z_-]{35}\b/ },
-  { name: 'anthropic-key', re: /\bsk-ant-[A-Za-z0-9_-]{16,}\b/ },
-  { name: 'openai-key', re: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/ },
-  { name: 'npm-token', re: /\bnpm_[A-Za-z0-9]{20,}\b/ },
-  { name: 'hubspot-token', re: /\bpat-(?:na1|eu1)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i },
-  { name: 'salesforce-token', re: /\b00D[A-Za-z0-9]{12,15}![A-Za-z0-9._]{20,}\b/ },
-  { name: 'sendgrid-key', re: /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/ },
+  { name: 'aws-access-key', re: /(?:^|[^A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?=$|[^A-Za-z0-9])/ },
+  { name: 'github-token', re: /(?:^|[^A-Za-z0-9])(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})(?=$|[^A-Za-z0-9])/ },
+  { name: 'slack-token', re: /(?:^|[^A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}(?=$|[^A-Za-z0-9])/ },
+  { name: 'stripe-key', re: /(?:^|[^A-Za-z0-9])(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}(?=$|[^A-Za-z0-9])/ },
+  { name: 'google-api-key', re: /(?:^|[^A-Za-z0-9])AIza[0-9A-Za-z_-]{35}(?=$|[^A-Za-z0-9])/ },
+  { name: 'anthropic-key', re: /(?:^|[^A-Za-z0-9])sk-ant-(?:api\d{2}-)?[A-Za-z0-9_-]{16,}(?=$|[^A-Za-z0-9])/ },
+  { name: 'openai-key', re: /(?:^|[^A-Za-z0-9])sk-(?:(?:proj|svcacct|admin)-)?[A-Za-z0-9_-]{20,}(?=$|[^A-Za-z0-9])/ },
+  { name: 'npm-token', re: /(?:^|[^A-Za-z0-9])npm_[A-Za-z0-9]{20,}(?=$|[^A-Za-z0-9])/ },
+  { name: 'hubspot-token', re: /(?:^|[^A-Za-z0-9])pat-(?:na1|eu1)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=$|[^A-Za-z0-9])/i },
+  { name: 'salesforce-token', re: /(?:^|[^A-Za-z0-9])00D[A-Za-z0-9]{12,15}![A-Za-z0-9._]{20,}(?=$|[^A-Za-z0-9])/ },
+  { name: 'sendgrid-key', re: /(?:^|[^A-Za-z0-9])SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}(?=$|[^A-Za-z0-9])/ },
 ];
 
 const PARANOID_GENERIC_CREDENTIAL_RE =
@@ -98,9 +101,21 @@ function normalizePosixPath(rawPath) {
   return path.posix.normalize(s);
 }
 
+function sanitizeFilenameForCheck(base) {
+  return String(base || '')
+    .trim()
+    .replace(/:[^/]*$/, '')
+    .replace(/[. ]+$/, '');
+}
+
 function getTargetPath(toolInput = {}) {
   const raw =
-    (toolInput && (toolInput.file_path || toolInput.path || toolInput.notebook_path || toolInput.target_file)) ||
+    (toolInput &&
+      (toolInput.file_path ||
+        toolInput.path ||
+        toolInput.filePath ||
+        toolInput.notebook_path ||
+        toolInput.target_file)) ||
     '';
   return normalizePosixPath(raw);
 }
@@ -157,14 +172,15 @@ function extractBashTokens(command) {
 function extractAiAuditSubpath(normalizedPath) {
   const p = normalizePosixPath(normalizedPath);
   if (!p) return null;
-  if (p === '.ai-audit' || p.endsWith('/.ai-audit')) {
+  const lower = p.toLowerCase();
+  if (lower === '.ai-audit' || lower.endsWith('/.ai-audit')) {
     return '';
   }
-  const idx = p.indexOf('/.ai-audit/');
+  const idx = lower.indexOf('/.ai-audit/');
   if (idx >= 0) {
     return p.slice(idx + '/.ai-audit/'.length);
   }
-  if (p.startsWith('.ai-audit/')) {
+  if (lower.startsWith('.ai-audit/')) {
     return p.slice('.ai-audit/'.length);
   }
   return null;
@@ -195,13 +211,13 @@ function findVibesTamper(toolName, toolInput = {}) {
 
   if (toolName === 'Bash') {
     const cmd = payload('Bash', toolInput);
-    if (!cmd.includes('.ai-audit')) return null;
+    if (!/\.ai-audit/i.test(cmd)) return null;
     if (!BASH_MUTATION_RE.test(cmd)) return null;
 
     const tokens = extractBashTokens(cmd);
     let sawAuditToken = false;
     for (const tok of tokens) {
-      if (!tok.includes('.ai-audit')) continue;
+      if (!/\.ai-audit/i.test(tok)) continue;
       // Handle shell assignments or redirections fused to path like >.ai-audit/manifest.json
       const cleaned = tok.replace(/^[0-9&]*>>?/, '').replace(/^[^=]*=/, '');
       const sub = extractAiAuditSubpath(cleaned);
@@ -223,7 +239,8 @@ function findVibesTamper(toolName, toolInput = {}) {
 function isCrewPolicyPath(rawPath) {
   const norm = normalizePosixPath(rawPath);
   if (!norm) return false;
-  return norm === '.crew.json' || norm.endsWith('/.crew.json');
+  const base = sanitizeFilenameForCheck(path.posix.basename(norm)).toLowerCase();
+  return base === '.crew.json';
 }
 
 function findCrewPolicyTamper(toolName, toolInput = {}) {
@@ -237,11 +254,11 @@ function findCrewPolicyTamper(toolName, toolInput = {}) {
 
   if (toolName === 'Bash') {
     const cmd = payload('Bash', toolInput);
-    if (!cmd.includes('.crew.json')) return null;
+    if (!/\.crew\.json/i.test(cmd)) return null;
     if (!BASH_MUTATION_RE.test(cmd)) return null;
     const tokens = extractBashTokens(cmd);
     for (const tok of tokens) {
-      if (!tok.includes('.crew.json')) continue;
+      if (!/\.crew\.json/i.test(tok)) continue;
       const cleaned = tok.replace(/^[0-9&]*>>?/, '').replace(/^[^=]*=/, '');
       if (isCrewPolicyPath(cleaned)) {
         return 'Executive policy write-protection blocked: mutating Bash command targets read-only .crew.json.';
@@ -277,7 +294,7 @@ function findUnconfirmedExternalSend(toolName, toolInput = {}, env = process.env
 
   if (WRITE_TOOLS.has(toolName)) {
     const norm = getTargetPath(toolInput);
-    const base = path.posix.basename(norm);
+    const base = sanitizeFilenameForCheck(path.posix.basename(norm)).toLowerCase();
     if (base === '.dealmaker.json') {
       const text = payload(toolName, toolInput);
       if (/"externalMessageStatus"\s*:\s*"sent"/i.test(text)) {
@@ -293,16 +310,21 @@ function findSecret(text, level = 'full') {
   const str = String(text == null ? '' : text);
   if (!str) return null;
 
-  for (const rule of SECRET_RULES) {
-    if (rule.re.test(str)) {
-      return `Hardcoded secret detected (${rule.name}): remove credentials before writing or executing.`;
+  const views = buildInspectionViews(str);
+  for (const view of views) {
+    for (const rule of SECRET_RULES) {
+      if (rule.re.test(view.text)) {
+        const suffix = view.kind === 'raw' ? '' : ` [${view.kind}]`;
+        return `Hardcoded secret detected (${rule.name}${suffix}): remove credentials before writing or executing.`;
+      }
     }
-  }
 
-  if (normalizeLevel(level) === 'paranoid') {
-    const m = str.match(PARANOID_GENERIC_CREDENTIAL_RE);
-    if (m && m[1] && !PLACEHOLDER_CREDENTIAL_RE.test(m[1])) {
-      return 'Hardcoded secret detected (generic credential literal in paranoid mode): load secrets from environment or vault instead.';
+    if (normalizeLevel(level) === 'paranoid') {
+      const m = view.text.match(PARANOID_GENERIC_CREDENTIAL_RE);
+      if (m && m[1] && !PLACEHOLDER_CREDENTIAL_RE.test(m[1])) {
+        const suffix = view.kind === 'raw' ? '' : ` [${view.kind}]`;
+        return `Hardcoded secret detected (generic credential literal in paranoid mode${suffix}): load secrets from environment or vault instead.`;
+      }
     }
   }
 
@@ -341,12 +363,19 @@ function isCrewMemoryPath(normPath, env = process.env) {
   );
 }
 
+function hasUntrustedPayloadMultiView(text) {
+  for (const view of buildInspectionViews(text)) {
+    if (UNTRUSTED_PAYLOAD_RE.test(view.text)) return true;
+  }
+  return false;
+}
+
 function findMemoryBoundaryViolation(toolName, toolInput = {}, env = process.env) {
   if (!WRITE_TOOLS.has(toolName)) return null;
   const norm = getTargetPath(toolInput);
   const text = payload(toolName, toolInput);
-  const base = path.posix.basename(norm);
-  const isDealmakerJson = base === '.dealmaker.json';
+  const base = sanitizeFilenameForCheck(path.posix.basename(norm));
+  const isDealmakerJson = base.toLowerCase() === '.dealmaker.json';
   const isMemoryTarget = isCrewMemoryPath(norm, env);
 
   if (!isDealmakerJson && !isMemoryTarget) return null;
@@ -360,16 +389,22 @@ function findMemoryBoundaryViolation(toolName, toolInput = {}, env = process.env
   if (isPreferencesTarget) {
     const block = checkMemoryWriteAuthority('preferences', text);
     if (block) return block;
+    if (hasUntrustedPayloadMultiView(text)) {
+      return 'Memory Write Authority blocked: obfuscated untrusted payload wrapper cannot directly mutate "preferences".';
+    }
   }
   if (isLearnedSkillTarget) {
     const block = checkMemoryWriteAuthority('learned-skills', text);
     if (block) return block;
+    if (hasUntrustedPayloadMultiView(text)) {
+      return 'Memory Write Authority blocked: obfuscated untrusted payload wrapper cannot directly mutate "learned-skills".';
+    }
     const slug = base.slice(0, -3);
     if (!SAFE_SLUG_RE.test(slug)) {
       return `Invalid learned-skill slug "${slug}": must match ${SAFE_SLUG_RE}.`;
     }
   }
-  if (isDealmakerJson && UNTRUSTED_PAYLOAD_RE.test(text)) {
+  if (isDealmakerJson && hasUntrustedPayloadMultiView(text)) {
     return 'Anti-Memory-Poisoning guard blocked: raw untrusted payload wrapper cannot be written into .dealmaker.json.';
   }
 
@@ -416,14 +451,14 @@ function findMemoryBoundaryViolation(toolName, toolInput = {}, env = process.env
 
 function findSingleOwnerOrStoreViolation(toolName, toolInput = {}, env = process.env) {
   const isWorker = String((env || {}).DEALMAKER_ROLE || '').trim().toLowerCase() === 'worker';
-  const strictSingleOwner = String((env || {}).DEALMAKER_STRICT_SINGLE_OWNER || '') === '1';
 
   if (WRITE_TOOLS.has(toolName)) {
     const norm = getTargetPath(toolInput);
-    const base = path.posix.basename(norm);
+    const base = sanitizeFilenameForCheck(path.posix.basename(norm));
+    const lowerBase = base.toLowerCase();
     const text = payload(toolName, toolInput);
 
-    if (base === '.dealmaker.json') {
+    if (lowerBase === '.dealmaker.json') {
       if (isWorker) {
         return 'Single-Owner store violation: worker subagents (DEALMAKER_ROLE=worker) are blocked from mutating .dealmaker.json.';
       }
@@ -442,23 +477,12 @@ function findSingleOwnerOrStoreViolation(toolName, toolInput = {}, env = process
       return null;
     }
 
+    // Unconditionally hard-block direct writes to ALL 12 sibling .<peer>.json stores
     if (SIBLING_CREW_STORE_RE.test(base)) {
-      if (strictSingleOwner) {
-        return `Single-Owner store violation: DealMaker cannot directly mutate sibling Crew store "${base}" when DEALMAKER_STRICT_SINGLE_OWNER=1.`;
-      }
-      if (toolName === 'Write') {
-        const err = checkCrewStoreJson(text, base, { env });
-        if (err) return err;
-      } else {
-        const sens = findSensitiveViolation(text);
-        if (sens) {
-          return `${base} censorship violation (${sens}): secrets, PII, URLs, IPs, internal hostnames, and local paths are strictly forbidden in Crew stores.`;
-        }
-      }
-      return null;
+      return `Single-Owner store violation: DealMaker cannot directly mutate sibling Crew store "${base}". Route cross-persona proposals via .rainmaker-inbox.jsonl instead.`;
     }
 
-    if (base === '.rainmaker-inbox.jsonl') {
+    if (lowerBase === '.rainmaker-inbox.jsonl') {
       const jsonlErr = checkJsonlLinesStrict(text, '.rainmaker-inbox.jsonl');
       if (jsonlErr) return jsonlErr;
       return null;
@@ -468,16 +492,23 @@ function findSingleOwnerOrStoreViolation(toolName, toolInput = {}, env = process
   if (toolName === 'Bash') {
     const cmd = payload('Bash', toolInput);
     if (BASH_MUTATION_RE.test(cmd)) {
-      if (isWorker && /(?:^|[\s/'"])\.dealmaker\.json\b/.test(cmd)) {
+      if (isWorker && /(?:^|[\s/'"=>(])\.dealmaker\.json\b/i.test(cmd)) {
         return 'Single-Owner store violation: worker subagents (DEALMAKER_ROLE=worker) cannot mutate .dealmaker.json via Bash.';
       }
-      if (strictSingleOwner) {
-        const siblingMatch = cmd.match(
-          /(?:^|[\s/'"])(\.(?:headhoncho|rainmaker|propellerhead|neckbeard|hipster|edgelord|infrasmith|storyteller|cloutchaser|userchamp|redline|measureup)\.json)\b/i
-        );
-        if (siblingMatch) {
-          return `Single-Owner store violation: Bash command cannot directly mutate sibling Crew store "${siblingMatch[1]}" when DEALMAKER_STRICT_SINGLE_OWNER=1.`;
+
+      const tokens = extractBashTokens(cmd);
+      for (const tok of tokens) {
+        const cleaned = tok.replace(/^[0-9&]*>>?/, '').replace(/^[^=]*=/, '');
+        const tokNorm = normalizePosixPath(cleaned);
+        const tokBase = sanitizeFilenameForCheck(path.posix.basename(tokNorm));
+        if (SIBLING_CREW_STORE_RE.test(tokBase)) {
+          return `Single-Owner store violation: Bash command cannot directly mutate sibling Crew store "${tokBase}". Route cross-persona proposals via .rainmaker-inbox.jsonl instead.`;
         }
+      }
+
+      const siblingMatch = cmd.match(SIBLING_CREW_STORE_BASH_RE);
+      if (siblingMatch) {
+        return `Single-Owner store violation: Bash command cannot directly mutate sibling Crew store "${siblingMatch[1]}". Route cross-persona proposals via .rainmaker-inbox.jsonl instead.`;
       }
     }
   }
@@ -617,7 +648,9 @@ module.exports = {
   findCrewPolicyTamper,
   findUnconfirmedExternalSend,
   findMemoryBoundaryViolation,
+  findSingleOwnerOrStoreViolation,
   findParanoidViolation,
+  buildInspectionViews,
   payload,
   normalizePosixPath,
 };

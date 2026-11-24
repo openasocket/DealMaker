@@ -289,7 +289,7 @@ function rules(level = DEFAULT_LEVEL, persona = DEFAULT_PERSONA) {
   const label = personaLabel(persona);
   return (
     `DEALMAKER MODE ACTIVE (${label}), level: ${normalizedLevel}. ` +
-    'Switch with /dealmaker, /quota, /quinn, /quincy, $dealmaker, or @dealmaker, then lite, full, paranoid, or off.\n\n' +
+    'Switch: /dealmaker|/quota|/quinn|/quincy [lite|full|paranoid|off].\n\n' +
     body.trim()
   );
 }

@@ -10,7 +10,11 @@ const path = require('path');
 const { createHash } = require('crypto');
 const {
   CREW_PIPELINE_ORDER,
+  CORE_PERSONA_PRIORITIES,
   CREW_STORE_FILES,
+  loadPersonaRegistry,
+  getDynamicStoreFiles,
+  getSiblingStoreFiles,
   detectCrewEnsemble,
   formatEnsembleRules,
 } = require('./ensemble');
@@ -325,7 +329,11 @@ module.exports = {
   emitDeny,
   rules,
   CREW_PIPELINE_ORDER,
+  CORE_PERSONA_PRIORITIES,
   CREW_STORE_FILES,
+  loadPersonaRegistry,
+  getDynamicStoreFiles,
+  getSiblingStoreFiles,
   detectCrewEnsemble,
   formatEnsembleRules,
 };

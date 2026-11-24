@@ -26,14 +26,14 @@ const {
   checkDealmakerJson,
   buildInspectionViews,
 } = require('./ledger');
+const { getSiblingStoreFiles } = require('./ensemble');
 
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
-const SIBLING_CREW_STORE_RE =
-  /^\.(?:headhoncho|rainmaker|propellerhead|neckbeard|hipster|edgelord|infrasmith|storyteller|cloutchaser|userchamp|redline|measureup)\.json$/i;
-
-const SIBLING_CREW_STORE_BASH_RE =
-  /(?:^|[\s/'"=>(,:])(\.(?:headhoncho|rainmaker|propellerhead|neckbeard|hipster|edgelord|infrasmith|storyteller|cloutchaser|userchamp|redline|measureup)\.json)(?:$|[\s/'"=);:,])/i;
+// Linear-time candidate matcher for any persona dot-store filename in Bash commands;
+// matched filenames are checked dynamically against getSiblingStoreFiles('dealmaker', env).
+const DOT_STORE_CANDIDATE_RE =
+  /(?:^|[\s/\\'"=>(,:])(\.[a-z][a-z0-9-]{1,47}\.json)(?=$|[\s/\\'"=);:,.])/gi;
 
 const VIBES_ALLOWED_SUBPATHS = [
   /^config\.json$/i,
@@ -451,6 +451,7 @@ function findMemoryBoundaryViolation(toolName, toolInput = {}, env = process.env
 
 function findSingleOwnerOrStoreViolation(toolName, toolInput = {}, env = process.env) {
   const isWorker = String((env || {}).DEALMAKER_ROLE || '').trim().toLowerCase() === 'worker';
+  const siblingStores = getSiblingStoreFiles('dealmaker', env);
 
   if (WRITE_TOOLS.has(toolName)) {
     const norm = getTargetPath(toolInput);
@@ -477,8 +478,8 @@ function findSingleOwnerOrStoreViolation(toolName, toolInput = {}, env = process
       return null;
     }
 
-    // Unconditionally hard-block direct writes to ALL 12 sibling .<peer>.json stores
-    if (SIBLING_CREW_STORE_RE.test(base)) {
+    // Unconditionally hard-block direct writes to ALL static + dynamically registered sibling .<peer>.json stores
+    if (siblingStores.has(lowerBase)) {
       return `Single-Owner store violation: DealMaker cannot directly mutate sibling Crew store "${base}". Route cross-persona proposals via .rainmaker-inbox.jsonl instead.`;
     }
 
@@ -501,15 +502,21 @@ function findSingleOwnerOrStoreViolation(toolName, toolInput = {}, env = process
         const cleaned = tok.replace(/^[0-9&]*>>?/, '').replace(/^[^=]*=/, '');
         const tokNorm = normalizePosixPath(cleaned);
         const tokBase = sanitizeFilenameForCheck(path.posix.basename(tokNorm));
-        if (SIBLING_CREW_STORE_RE.test(tokBase)) {
+        if (siblingStores.has(tokBase.toLowerCase())) {
           return `Single-Owner store violation: Bash command cannot directly mutate sibling Crew store "${tokBase}". Route cross-persona proposals via .rainmaker-inbox.jsonl instead.`;
         }
       }
 
-      const siblingMatch = cmd.match(SIBLING_CREW_STORE_BASH_RE);
-      if (siblingMatch) {
-        return `Single-Owner store violation: Bash command cannot directly mutate sibling Crew store "${siblingMatch[1]}". Route cross-persona proposals via .rainmaker-inbox.jsonl instead.`;
+      DOT_STORE_CANDIDATE_RE.lastIndex = 0;
+      let match;
+      while ((match = DOT_STORE_CANDIDATE_RE.exec(cmd)) !== null) {
+        const candidate = match[1];
+        if (siblingStores.has(candidate.toLowerCase())) {
+          DOT_STORE_CANDIDATE_RE.lastIndex = 0;
+          return `Single-Owner store violation: Bash command cannot directly mutate sibling Crew store "${candidate}". Route cross-persona proposals via .rainmaker-inbox.jsonl instead.`;
+        }
       }
+      DOT_STORE_CANDIDATE_RE.lastIndex = 0;
     }
   }
 

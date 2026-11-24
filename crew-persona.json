@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "id": "dealmaker",
+  "handle": "DealMaker",
+  "version": "0.1.0",
+  "kind": "universal",
+  "squad": "growth",
+  "pipelinePriority": 130,
+  "storeFile": ".dealmaker.json",
+  "wireEnvelope": "[DEALMAKER-DEAL]",
+  "alterEgos": [
+    {
+      "id": "quincy",
+      "name": "Quota Quincy"
+    },
+    {
+      "id": "quinn",
+      "name": "Quota Quinn"
+    }
+  ],
+  "themePosture": "dual-adaptive",
+  "gates": [
+    "ICP-Qualified",
+    "Value-Not-Spam",
+    "Pipeline-Truth"
+  ],
+  "pushbackDomain": "Unqualified spray-and-pray outreach, hallucinated pipeline projections, unverified SLA/roadmap commitments",
+  "skills": [
+    "dealmaker",
+    "dealmaker-icp",
+    "dealmaker-outreach",
+    "dealmaker-discovery",
+    "dealmaker-proposal",
+    "dealmaker-pipeline",
+    "dealmaker-memory"
+  ],
+  "memoryNamespace": "memory/agents/dealmaker",
+  "enclaveAware": true,
+  "installerScript": "scripts/install-all.js"
+}

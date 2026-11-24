@@ -530,11 +530,14 @@ function handleSubcommand(cmd, cwd = process.cwd(), env = process.env, sessionId
     const ensembleInfo = detectCrewEnsemble('dealmaker', cwd, env);
     const peerStores = readCrewPeerStores(cwd);
     const vibes = readVibesSummary(cwd);
-    const rows = CREW_PIPELINE_ORDER.map((id, idx) => {
+    const peerOrder = Array.isArray(ensembleInfo.peerOrder) ? ensembleInfo.peerOrder : CREW_PIPELINE_ORDER;
+    const storeFiles = (ensembleInfo && ensembleInfo.storeFiles) || CREW_STORE_FILES;
+    const rows = peerOrder.map((id, idx) => {
       const installed = ensembleInfo.installedPeers.includes(id);
+      const storeFile = storeFiles[id] || `.${id}.json`;
       const hasStore = Boolean(peerStores[id]);
       const leaderTag = ensembleInfo.leaderId === id ? ' [LEADER]' : '';
-      return `${idx + 1}. ${id}${leaderTag}: plugin=${installed ? 'active' : 'absent'} · store=${CREW_STORE_FILES[id]}(${hasStore ? 'present' : 'absent'})`;
+      return `${idx + 1}. ${id}${leaderTag}: plugin=${installed ? 'active' : 'absent'} · store=${storeFile}(${hasStore ? 'present' : 'absent'})`;
     });
     return (
       `DEALMAKER 13-Persona Crew Universe Status (mode: ${ensembleInfo.isEnsemble ? 'ensemble' : 'solo'} · leader: ${ensembleInfo.leaderId}):\n` +

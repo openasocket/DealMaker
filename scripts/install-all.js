@@ -14,10 +14,22 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const {
+  PERSONA_ID_RE,
+  CORE_PERSONA_IDS,
+  CORE_PERSONA_PRIORITIES,
+  MAX_DESCRIPTOR_BYTES,
+  MIN_NON_CORE_PRIORITY,
+  RESERVED_PERSONA_IDS,
+  findDescriptorSensitiveViolation,
+} = require('../hooks/ensemble');
 
 const PLUGIN_ID = 'dealmaker';
 const REPO_SLUG = 'openasocket/DealMaker';
 const REPO_URL = 'https://github.com/openasocket/DealMaker';
+const MAX_PRESENCE_LINE_BYTES = 4096;
+
+let atomicNonce = 0;
 
 const SYNC_ITEMS = [
   'AGENTS.md',
@@ -27,6 +39,7 @@ const SYNC_ITEMS = [
   'LICENSE',
   'package.json',
   'plugin.json',
+  'crew-persona.json',
   'gemini-extension.json',
   '.claude-plugin',
   '.codex-plugin',
@@ -621,7 +634,7 @@ function writeJsonAtomic(filePath, data, dryRun = false) {
   const serialized = `${JSON.stringify(data, null, 2)}\n`;
   if (dryRun) return;
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  const tmp = `${filePath}.${process.pid}.${Date.now()}-${++atomicNonce}.tmp`;
   fs.writeFileSync(tmp, serialized, 'utf8');
   fs.renameSync(tmp, filePath);
 }
@@ -630,9 +643,199 @@ function writeTextAtomic(filePath, text, dryRun = false) {
   const normalized = String(text).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   if (dryRun) return;
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  const tmp = `${filePath}.${process.pid}.${Date.now()}-${++atomicNonce}.tmp`;
   fs.writeFileSync(tmp, normalized, 'utf8');
   fs.renameSync(tmp, filePath);
+}
+
+function resolveCrewConfigDir(home, env = process.env) {
+  if (env && typeof env.CREW_CONFIG_DIR === 'string' && env.CREW_CONFIG_DIR.trim()) {
+    return path.resolve(env.CREW_CONFIG_DIR.trim());
+  }
+  return path.join(home, '.config', 'crew');
+}
+
+function assertNotSymlinkIfExists(targetPath, label) {
+  let st;
+  try {
+    st = fs.lstatSync(targetPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return;
+    throw err;
+  }
+  if (st.isSymbolicLink()) {
+    throw new Error(`Refusing symlink for ${label}: ${targetPath}`);
+  }
+}
+
+function loadAndValidatePersonaManifest(repoRoot) {
+  const manifestPath = path.join(repoRoot, 'crew-persona.json');
+  let st;
+  try {
+    st = fs.lstatSync(manifestPath);
+  } catch {
+    throw new Error(`Missing crew-persona.json at ${manifestPath}`);
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw new Error(`Invalid crew-persona.json (must be a regular non-symlink file): ${manifestPath}`);
+  }
+  if (st.size > MAX_DESCRIPTOR_BYTES) {
+    throw new Error(`crew-persona.json exceeds ${MAX_DESCRIPTOR_BYTES} bytes (${st.size} bytes)`);
+  }
+
+  const rawText = fs.readFileSync(manifestPath, 'utf8');
+  if (rawText.includes('\0')) {
+    throw new Error('crew-persona.json contains NUL byte');
+  }
+  const sensitive = findDescriptorSensitiveViolation(rawText);
+  if (sensitive) {
+    throw new Error(`crew-persona.json censorship violation (${sensitive})`);
+  }
+
+  let manifest;
+  try {
+    manifest = JSON.parse(rawText);
+  } catch (err) {
+    throw new Error(`crew-persona.json is invalid JSON: ${err.message}`);
+  }
+
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    throw new Error('crew-persona.json must be a JSON object');
+  }
+  if (manifest.schemaVersion !== 1) {
+    throw new Error(`crew-persona.json schemaVersion must be 1 (got ${manifest.schemaVersion})`);
+  }
+  if (typeof manifest.id !== 'string' || !PERSONA_ID_RE.test(manifest.id) || RESERVED_PERSONA_IDS.has(manifest.id)) {
+    throw new Error(`crew-persona.json invalid id "${manifest.id}"`);
+  }
+  if (typeof manifest.handle !== 'string' || !manifest.handle.trim()) {
+    throw new Error('crew-persona.json handle must be a non-empty string');
+  }
+  if (typeof manifest.version !== 'string' || !manifest.version.trim()) {
+    throw new Error('crew-persona.json version must be a non-empty string');
+  }
+  if (!['universal', 'domaincraft', 'community'].includes(manifest.kind)) {
+    throw new Error(`crew-persona.json invalid kind "${manifest.kind}"`);
+  }
+  if (typeof manifest.squad !== 'string' || !manifest.squad.trim()) {
+    throw new Error('crew-persona.json squad must be a non-empty string');
+  }
+  if (!Number.isInteger(manifest.pipelinePriority) || manifest.pipelinePriority <= 0) {
+    throw new Error(`crew-persona.json pipelinePriority must be a positive integer`);
+  }
+  const isCoreUniversal = manifest.kind === 'universal' && CORE_PERSONA_IDS.has(manifest.id);
+  if (isCoreUniversal) {
+    if (manifest.pipelinePriority !== CORE_PERSONA_PRIORITIES[manifest.id]) {
+      throw new Error(
+        `crew-persona.json pipelinePriority for core persona "${manifest.id}" must be ${CORE_PERSONA_PRIORITIES[manifest.id]}`
+      );
+    }
+  } else if (manifest.pipelinePriority < MIN_NON_CORE_PRIORITY) {
+    throw new Error(
+      `crew-persona.json non-core pipelinePriority must be >= ${MIN_NON_CORE_PRIORITY}`
+    );
+  }
+  if (manifest.storeFile !== `.${manifest.id}.json`) {
+    throw new Error(
+      `crew-persona.json storeFile must equal ".${manifest.id}.json" (got "${manifest.storeFile}")`
+    );
+  }
+  if (typeof manifest.wireEnvelope !== 'string' || !manifest.wireEnvelope.trim()) {
+    throw new Error('crew-persona.json wireEnvelope must be a non-empty string');
+  }
+  if (
+    !Array.isArray(manifest.alterEgos) ||
+    manifest.alterEgos.length === 0 ||
+    !manifest.alterEgos.every(
+      (a) =>
+        a &&
+        typeof a === 'object' &&
+        typeof a.id === 'string' &&
+        a.id.trim().length > 0 &&
+        typeof a.name === 'string' &&
+        a.name.trim().length > 0
+    )
+  ) {
+    throw new Error('crew-persona.json alterEgos must be a non-empty array of {id, name}');
+  }
+  if (typeof manifest.themePosture !== 'string' || !manifest.themePosture.trim()) {
+    throw new Error('crew-persona.json themePosture must be a non-empty string');
+  }
+  if (
+    !Array.isArray(manifest.gates) ||
+    manifest.gates.length === 0 ||
+    !manifest.gates.every((g) => typeof g === 'string' && g.trim().length > 0)
+  ) {
+    throw new Error('crew-persona.json gates must be a non-empty array of strings');
+  }
+  if (typeof manifest.pushbackDomain !== 'string' || !manifest.pushbackDomain.trim()) {
+    throw new Error('crew-persona.json pushbackDomain must be a non-empty string');
+  }
+  if (
+    !Array.isArray(manifest.skills) ||
+    manifest.skills.length === 0 ||
+    !manifest.skills.every((s) => typeof s === 'string' && s.trim().length > 0)
+  ) {
+    throw new Error('crew-persona.json skills must be a non-empty array of strings');
+  }
+  if (typeof manifest.memoryNamespace !== 'string' || !manifest.memoryNamespace.trim()) {
+    throw new Error('crew-persona.json memoryNamespace must be a non-empty string');
+  }
+  if (typeof manifest.enclaveAware !== 'boolean') {
+    throw new Error('crew-persona.json enclaveAware must be a boolean');
+  }
+  if (typeof manifest.installerScript !== 'string' || !manifest.installerScript.trim()) {
+    throw new Error('crew-persona.json installerScript must be a non-empty string');
+  }
+
+  return manifest;
+}
+
+function registerCrewPresence({ repoRoot, home, env = process.env, dryRun = false }) {
+  const manifest = loadAndValidatePersonaManifest(repoRoot);
+  const crewDir = resolveCrewConfigDir(home, env);
+  const registryDir = path.join(crewDir, 'registry');
+  const personasDir = path.join(registryDir, 'personas');
+  const descriptorPath = path.join(personasDir, `${manifest.id}.json`);
+  const presencePath = path.join(registryDir, 'presence.jsonl');
+
+  const presenceEvent = {
+    tsIso: new Date().toISOString(),
+    event: 'installed',
+    id: manifest.id,
+    handle: manifest.handle,
+    version: manifest.version,
+    pipelinePriority: manifest.pipelinePriority,
+    storeFile: manifest.storeFile,
+  };
+  const presenceLine = `${JSON.stringify(presenceEvent)}\n`;
+  if (presenceLine.includes('\r') || Buffer.byteLength(presenceLine, 'utf8') >= MAX_PRESENCE_LINE_BYTES) {
+    throw new Error('Crew presence event must be LF-only and strictly < 4096 bytes');
+  }
+
+  if (!dryRun) {
+    assertNotSymlinkIfExists(registryDir, 'registry dir');
+    assertNotSymlinkIfExists(personasDir, 'registry personas dir');
+    assertNotSymlinkIfExists(descriptorPath, 'persona descriptor');
+    assertNotSymlinkIfExists(presencePath, 'presence log');
+
+    writeJsonAtomic(descriptorPath, manifest, false);
+    fs.mkdirSync(registryDir, { recursive: true });
+    fs.appendFileSync(presencePath, presenceLine, { encoding: 'utf8', flag: 'a' });
+  }
+
+  return {
+    status: dryRun ? 'would-register' : 'registered',
+    id: manifest.id,
+    handle: manifest.handle,
+    version: manifest.version,
+    pipelinePriority: manifest.pipelinePriority,
+    storeFile: manifest.storeFile,
+    crewConfigDir: crewDir,
+    descriptorPath,
+    presencePath,
+    presenceEvent,
+  };
 }
 
 function readJsonSafe(filePath, fallback = {}) {
@@ -1151,6 +1354,8 @@ function syncAllHarnesses(options = {}) {
     syncOpenCodeHarness(ctx),
   ];
 
+  const registry = registerCrewPresence({ repoRoot, home, env, dryRun });
+
   const detectedCount = harnesses.filter((h) => h.detected).length;
   const syncedCount = harnesses.filter((h) => h.status === 'synced' || h.status === 'would-sync').length;
   const prunedCount = harnesses.reduce((sum, h) => sum + (h.pruned ? h.pruned.length : 0), 0);
@@ -1165,6 +1370,7 @@ function syncAllHarnesses(options = {}) {
     shell: false,
     syncItemsCount: SYNC_ITEMS.length,
     pull,
+    registry,
     summary: {
       totalHarnesses: harnesses.length,
       detectedCount,
@@ -1187,6 +1393,12 @@ function formatSyncReport(report) {
     const marker = h.detected ? (report.dryRun ? '[DRY]' : '[OK ]') : '[---]';
     const detail = h.actions && h.actions.length > 0 ? h.actions.join('; ') : 'not detected';
     lines.push(`${marker} ${h.name} (${h.id}): ${h.status} — ${detail}`);
+  }
+  if (report.registry) {
+    const regMarker = report.dryRun ? '[DRY]' : '[OK ]';
+    lines.push(
+      `${regMarker} Crew Presence Registry (${report.registry.id}): ${report.registry.status} -> ${report.registry.descriptorPath} (presence log: ${report.registry.presencePath})`
+    );
   }
   return `${lines.join('\n')}\n`;
 }
@@ -1246,6 +1458,9 @@ module.exports = {
   runSafeSpawn,
   mergeGrokEnabledPluginsToml,
   pruneSupersededVersions,
+  resolveCrewConfigDir,
+  loadAndValidatePersonaManifest,
+  registerCrewPresence,
   syncAllHarnesses,
   formatSyncReport,
 };

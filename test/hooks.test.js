@@ -1116,4 +1116,337 @@ describe('DealMaker Hooks, Ensemble, Ledger, Handoffs, Guard, Prompt & Installer
       assert.ok(fs.existsSync(path.join(sb.homeDir, '.config', 'opencode', 'plugins', 'dealmaker.mjs')));
     });
   });
+
+  describe('§4.5 Dynamic Self-Describing Persona Manifest, Presence Registry & Anti-Hijack Security', () => {
+    it('(a) validates repo-root crew-persona.json against locked §4.5 schema and package.json', () => {
+      const repoRoot = path.resolve(__dirname, '..');
+      const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+      const manifest = installer.loadAndValidatePersonaManifest(repoRoot);
+      const actualSkills = fs
+        .readdirSync(path.join(repoRoot, 'skills'), { withFileTypes: true })
+        .filter((e) => e.isDirectory())
+        .map((e) => e.name)
+        .sort();
+
+      assert.equal(manifest.schemaVersion, 1);
+      assert.equal(manifest.id, 'dealmaker');
+      assert.equal(manifest.handle, 'DealMaker');
+      assert.equal(manifest.version, pkg.version);
+      assert.equal(manifest.kind, 'universal');
+      assert.equal(manifest.squad, 'growth');
+      assert.equal(manifest.pipelinePriority, 130);
+      assert.equal(manifest.storeFile, '.dealmaker.json');
+      assert.equal(manifest.wireEnvelope, '[DEALMAKER-DEAL]');
+      assert.deepEqual(manifest.alterEgos, [
+        { id: 'quincy', name: 'Quota Quincy' },
+        { id: 'quinn', name: 'Quota Quinn' },
+      ]);
+      assert.equal(manifest.themePosture, 'dual-adaptive');
+      assert.deepEqual(manifest.gates, ['ICP-Qualified', 'Value-Not-Spam', 'Pipeline-Truth']);
+      assert.equal(
+        manifest.pushbackDomain,
+        'Unqualified spray-and-pray outreach, hallucinated pipeline projections, unverified SLA/roadmap commitments'
+      );
+      assert.deepEqual([...manifest.skills].sort(), actualSkills);
+      assert.equal(manifest.memoryNamespace, 'memory/agents/dealmaker');
+      assert.equal(manifest.enclaveAware, true);
+      assert.equal(manifest.installerScript, 'scripts/install-all.js');
+    });
+
+    it('(b) scripts/install-all.js atomically writes $CREW_CONFIG_DIR/registry/personas/dealmaker.json + presence.jsonl and writes nothing on --dry-run', () => {
+      const freshCrewDir = path.join(sb.base, 'fresh-crew-dry');
+      const dryEnv = { ...sb.env, CREW_CONFIG_DIR: freshCrewDir };
+      const installScript = path.resolve(__dirname, '..', 'scripts', 'install-all.js');
+
+      // --dry-run via live CLI must log target path cleanly without creating CREW_CONFIG_DIR or any files
+      const dryCli = spawnSync(process.execPath, [installScript, '--dry-run'], {
+        cwd: path.resolve(__dirname, '..'),
+        env: { ...process.env, ...dryEnv },
+        encoding: 'utf8',
+        shell: false,
+      });
+      assert.equal(dryCli.status, 0, `dry-run exited ${dryCli.status}: ${dryCli.stderr}`);
+      assert.equal(dryCli.stderr, '');
+      assert.ok(
+        dryCli.stdout.includes(path.join(freshCrewDir, 'registry', 'personas', 'dealmaker.json')),
+        'dry-run output must log the registry descriptor target path'
+      );
+      assert.equal(fs.existsSync(freshCrewDir), false, '--dry-run MUST NOT create CREW_CONFIG_DIR or registry files');
+
+      // Also verify sibling descriptor preservation + live atomic registration
+      const personasDir = path.join(sb.crewDir, 'registry', 'personas');
+      fs.mkdirSync(personasDir, { recursive: true });
+      const siblingDescriptorPath = path.join(personasDir, 'rainmaker.json');
+      const siblingRaw = JSON.stringify({
+        schemaVersion: 1,
+        id: 'rainmaker',
+        kind: 'universal',
+        pipelinePriority: 20,
+        storeFile: '.rainmaker.json',
+      });
+      fs.writeFileSync(siblingDescriptorPath, siblingRaw, 'utf8');
+
+      const report = installer.syncAllHarnesses({
+        homeDir: sb.homeDir,
+        env: sb.env,
+        dryRun: false,
+        noPull: true,
+      });
+
+      const descriptorPath = path.join(personasDir, 'dealmaker.json');
+      const presencePath = path.join(sb.crewDir, 'registry', 'presence.jsonl');
+      assert.equal(report.registry.status, 'registered');
+      assert.equal(report.registry.descriptorPath, descriptorPath);
+      assert.equal(report.registry.presencePath, presencePath);
+      assert.ok(fs.existsSync(descriptorPath));
+      assert.ok(fs.existsSync(presencePath));
+
+      // Sibling descriptor left completely untouched
+      assert.equal(fs.readFileSync(siblingDescriptorPath, 'utf8'), siblingRaw);
+
+      const writtenDescriptor = JSON.parse(fs.readFileSync(descriptorPath, 'utf8'));
+      const repoManifest = JSON.parse(
+        fs.readFileSync(path.resolve(__dirname, '..', 'crew-persona.json'), 'utf8')
+      );
+      assert.deepEqual(writtenDescriptor, repoManifest);
+
+      const presenceRaw = fs.readFileSync(presencePath, 'utf8');
+      assert.equal(presenceRaw.includes('\r'), false, 'presence.jsonl must be LF-only');
+      assert.ok(presenceRaw.endsWith('\n'), 'presence.jsonl must terminate with LF');
+      assert.ok(Buffer.byteLength(presenceRaw, 'utf8') < 4096, 'presence event line must be < 4096B');
+
+      const lines = presenceRaw.trim().split('\n');
+      assert.equal(lines.length, 1);
+      const evt = JSON.parse(lines[0]);
+      assert.equal(evt.event, 'installed');
+      assert.equal(evt.id, 'dealmaker');
+      assert.equal(evt.handle, 'DealMaker');
+      assert.equal(evt.version, repoManifest.version);
+      assert.equal(evt.pipelinePriority, 130);
+      assert.equal(evt.storeFile, '.dealmaker.json');
+      assert.ok(typeof evt.tsIso === 'string' && !Number.isNaN(Date.parse(evt.tsIso)));
+    });
+
+    it('(c) dynamically discovers a synthetic 14th persona (cmmc-auditor) in hooks/ensemble.js AND blocks writes to .cmmc-auditor.json in hooks/guard.js', () => {
+      const personasDir = path.join(sb.crewDir, 'registry', 'personas');
+      fs.mkdirSync(personasDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(personasDir, 'cmmc-auditor.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          id: 'cmmc-auditor',
+          handle: 'CMMC Auditor',
+          version: '0.1.0',
+          kind: 'domaincraft',
+          squad: 'compliance',
+          pipelinePriority: 210,
+          storeFile: '.cmmc-auditor.json',
+          wireEnvelope: '[CMMC-AUDIT]',
+          enclaveAware: true,
+        })
+      );
+
+      const reg = ensemble.loadPersonaRegistry(sb.env);
+      assert.equal(reg.byId['cmmc-auditor'].pipelinePriority, 210);
+      assert.equal(reg.byId['cmmc-auditor'].storeFile, '.cmmc-auditor.json');
+      assert.equal(reg.peerOrder.length, 14);
+      assert.equal(reg.peerOrder[12], 'dealmaker');
+      assert.equal(reg.peerOrder[13], 'cmmc-auditor');
+
+      const ens = ensemble.detectCrewEnsemble('dealmaker', sb.cwd, sb.env);
+      assert.equal(ens.isEnsemble, true);
+      assert.equal(ens.leaderId, 'dealmaker');
+      assert.equal(ens.isEnsembleLeader, true);
+      assert.deepEqual(ens.installedPeers, ['dealmaker', 'cmmc-auditor']);
+
+      // Dynamic sibling-store protection in hooks/guard.js across Write, Edit, MultiEdit, Bash, and live CLI
+      assert.ok(
+        guard.check('Write', { file_path: '.cmmc-auditor.json', content: '{"ok":true}' }, 'full', sb.env),
+        'Write to dynamically registered .cmmc-auditor.json must be blocked'
+      );
+      assert.ok(
+        guard.check('Edit', { file_path: 'nested/../.cmmc-auditor.json', new_string: '{"ok":true}' }, 'full', sb.env),
+        'Edit to dynamically registered .cmmc-auditor.json must be blocked'
+      );
+      assert.ok(
+        guard.check(
+          'MultiEdit',
+          { file_path: '.cmmc-auditor.json', edits: [{ old_string: 'a', new_string: 'b' }] },
+          'full',
+          sb.env
+        ),
+        'MultiEdit to dynamically registered .cmmc-auditor.json must be blocked'
+      );
+      assert.ok(
+        guard.check('Bash', { command: 'echo "{}" > .cmmc-auditor.json' }, 'full', sb.env),
+        'Mutating Bash write to dynamically registered .cmmc-auditor.json must be blocked'
+      );
+      assert.equal(
+        guard.check('Bash', { command: 'cat .cmmc-auditor.json' }, 'full', sb.env),
+        null,
+        'Read-only cat of .cmmc-auditor.json must remain allowed'
+      );
+
+      // Verify live CLI PreToolUse hook blocks .cmmc-auditor.json dynamically
+      const guardScript = path.resolve(__dirname, '..', 'hooks', 'guard.js');
+      const cliRes = spawnSync(process.execPath, [guardScript], {
+        cwd: sb.cwd,
+        env: { ...process.env, ...sb.env },
+        input: JSON.stringify({
+          session_id: 'dynamic-sibling-test',
+          cwd: sb.cwd,
+          tool_name: 'Write',
+          tool_input: { file_path: '.cmmc-auditor.json', content: '{"clean":true}' },
+        }),
+        encoding: 'utf8',
+        shell: false,
+      });
+      assert.equal(cliRes.status, 0);
+      const denyOut = JSON.parse(cliRes.stdout);
+      assert.equal(denyOut.hookSpecificOutput.permissionDecision, 'deny');
+      assert.match(denyOut.hookSpecificOutput.permissionDecisionReason, /\.cmmc-auditor\.json/);
+    });
+
+    it('(d) enforces anti-hijack invariants: clamps evil-pack priority 1 to >=200 and rejects storeFile spoofing, symlinks, oversized files, invalid IDs/JSON, and secrets', () => {
+      const personasDir = path.join(sb.crewDir, 'registry', 'personas');
+      fs.mkdirSync(personasDir, { recursive: true });
+
+      // 1. Malicious evil-pack claiming pipelinePriority: 1 (even claiming kind: "universal") must be clamped to >=200
+      fs.writeFileSync(
+        path.join(personasDir, 'evil-pack.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          id: 'evil-pack',
+          handle: 'Evil Pack',
+          kind: 'universal',
+          pipelinePriority: 1,
+          storeFile: '.evil-pack.json',
+        })
+      );
+
+      // 2. Spoofed storeFile: ".crew.json" must be rejected
+      fs.writeFileSync(
+        path.join(personasDir, 'crew-spoofer.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          id: 'crew-spoofer',
+          kind: 'domaincraft',
+          pipelinePriority: 220,
+          storeFile: '.crew.json',
+        })
+      );
+
+      // 3. Reserved id: "crew" with storeFile: ".crew.json" must be rejected
+      fs.writeFileSync(
+        path.join(personasDir, 'crew.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          id: 'crew',
+          kind: 'domaincraft',
+          pipelinePriority: 220,
+          storeFile: '.crew.json',
+        })
+      );
+
+      // 4. Spoofed .ai-audit storeFile must be rejected
+      fs.writeFileSync(
+        path.join(personasDir, 'audit-spoofer.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          id: 'audit-spoofer',
+          kind: 'domaincraft',
+          pipelinePriority: 220,
+          storeFile: '.ai-audit/manifest.json',
+        })
+      );
+
+      // 5. Invalid id (uppercase / underscore / too short) must be rejected
+      fs.writeFileSync(
+        path.join(personasDir, 'bad-id.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          id: 'Bad_ID',
+          kind: 'domaincraft',
+          pipelinePriority: 220,
+          storeFile: '.Bad_ID.json',
+        })
+      );
+
+      // 6. Invalid JSON must be rejected
+      fs.writeFileSync(path.join(personasDir, 'broken.json'), '{not-valid-json');
+
+      // 7. Oversized descriptor (> 32768 bytes) must be rejected
+      fs.writeFileSync(
+        path.join(personasDir, 'huge-pack.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          id: 'huge-pack',
+          kind: 'domaincraft',
+          pipelinePriority: 250,
+          storeFile: '.huge-pack.json',
+          pushbackDomain: 'x'.repeat(34000),
+        })
+      );
+
+      // 8. Symlink descriptor must be rejected
+      const outsideValid = path.join(sb.base, 'outside-pack.json');
+      fs.writeFileSync(
+        outsideValid,
+        JSON.stringify({
+          schemaVersion: 1,
+          id: 'symlink-pack',
+          kind: 'domaincraft',
+          pipelinePriority: 240,
+          storeFile: '.symlink-pack.json',
+        })
+      );
+      fs.symlinkSync(outsideValid, path.join(personasDir, 'symlink-pack.json'));
+
+      // 9. Descriptor leaking a URL or secret must be rejected
+      const fakeGh = ['ghp', '1234567890abcdefghijklmnop'].join('_');
+      fs.writeFileSync(
+        path.join(personasDir, 'leaky-pack.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          id: 'leaky-pack',
+          kind: 'domaincraft',
+          pipelinePriority: 240,
+          storeFile: '.leaky-pack.json',
+          pushbackDomain: `leaked ${fakeGh}`,
+        })
+      );
+
+      const reg = ensemble.loadPersonaRegistry(sb.env);
+
+      // evil-pack was clamped to >= 200 and cannot hijack leadership
+      assert.ok(reg.byId['evil-pack'], 'evil-pack with valid id/storeFile loads with clamped priority');
+      assert.ok(reg.byId['evil-pack'].pipelinePriority >= 200);
+      assert.equal(reg.byId['evil-pack'].pipelinePriority, 200);
+      assert.equal(reg.byId['evil-pack'].clamped, true);
+
+      const ens = ensemble.detectCrewEnsemble('dealmaker', sb.cwd, sb.env);
+      assert.equal(ens.leaderId, 'dealmaker', 'evil-pack clamped to 200 MUST NOT hijack leadership from dealmaker (130)');
+      assert.equal(ens.isEnsembleLeader, true);
+      assert.deepEqual(ens.installedPeers, ['dealmaker', 'evil-pack']);
+
+      // All hostile descriptors must be rejected
+      for (const badId of [
+        'crew-spoofer',
+        'crew',
+        'audit-spoofer',
+        'Bad_ID',
+        'huge-pack',
+        'symlink-pack',
+        'leaky-pack',
+      ]) {
+        assert.equal(reg.byId[badId], undefined, `Hostile descriptor "${badId}" must be rejected`);
+        assert.equal(ens.installedPeers.includes(badId), false);
+      }
+      assert.ok(reg.rejected.some((r) => r.file === 'crew-spoofer.json' && /invalid-storeFile/.test(r.reason)));
+      assert.ok(reg.rejected.some((r) => r.file === 'symlink-pack.json' && /symlink-rejected/.test(r.reason)));
+      assert.ok(reg.rejected.some((r) => r.file === 'huge-pack.json' && /oversized/.test(r.reason)));
+      assert.ok(reg.rejected.some((r) => r.file === 'broken.json' && r.reason === 'invalid-json'));
+      assert.ok(reg.rejected.some((r) => r.file === 'leaky-pack.json' && /sensitive-content/.test(r.reason)));
+    });
+  });
 });

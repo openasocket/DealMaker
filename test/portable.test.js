@@ -22,6 +22,7 @@ const REQUIRED_FILES = [
   'CREW_PROTOCOL.md',
   'LICENSE',
   'package.json',
+  'crew-persona.json',
   'favicon.ico',
   // 8-harness manifests & adapters
   'plugin.json',
@@ -353,5 +354,46 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
       parsed.harnesses.map((h) => h.id),
       ['claude', 'codex', 'grok', 'antigravity', 'gemini', 'copilot', 'pi', 'opencode']
     );
+    assert.ok(parsed.registry, 'Expected dry-run JSON report to include Crew Presence Registry metadata');
+    assert.equal(parsed.registry.status, 'would-register');
+    assert.equal(parsed.registry.id, 'dealmaker');
+    assert.equal(parsed.registry.storeFile, '.dealmaker.json');
+    assert.ok(
+      parsed.registry.descriptorPath.replace(/\\/g, '/').endsWith('/registry/personas/dealmaker.json')
+    );
+  });
+
+  it('ships repo-root crew-persona.json matching §4.5 locked schema, package version, and actual skills/ directories', () => {
+    const pkg = readRepoJson('package.json');
+    const manifest = readRepoJson('crew-persona.json');
+    const skillDirs = fs
+      .readdirSync(path.join(REPO_ROOT, 'skills'), { withFileTypes: true })
+      .filter((ent) => ent.isDirectory())
+      .map((ent) => ent.name)
+      .sort();
+
+    assert.equal(manifest.schemaVersion, 1);
+    assert.equal(manifest.id, 'dealmaker');
+    assert.equal(manifest.handle, 'DealMaker');
+    assert.equal(manifest.version, pkg.version);
+    assert.equal(manifest.kind, 'universal');
+    assert.equal(manifest.squad, 'growth');
+    assert.equal(manifest.pipelinePriority, 130);
+    assert.equal(manifest.storeFile, '.dealmaker.json');
+    assert.equal(manifest.wireEnvelope, '[DEALMAKER-DEAL]');
+    assert.deepEqual(manifest.alterEgos, [
+      { id: 'quincy', name: 'Quota Quincy' },
+      { id: 'quinn', name: 'Quota Quinn' },
+    ]);
+    assert.equal(manifest.themePosture, 'dual-adaptive');
+    assert.deepEqual(manifest.gates, ['ICP-Qualified', 'Value-Not-Spam', 'Pipeline-Truth']);
+    assert.equal(
+      manifest.pushbackDomain,
+      'Unqualified spray-and-pray outreach, hallucinated pipeline projections, unverified SLA/roadmap commitments'
+    );
+    assert.deepEqual([...manifest.skills].sort(), skillDirs);
+    assert.equal(manifest.memoryNamespace, 'memory/agents/dealmaker');
+    assert.equal(manifest.enclaveAware, true);
+    assert.equal(manifest.installerScript, 'scripts/install-all.js');
   });
 });

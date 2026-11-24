@@ -21,7 +21,7 @@
 ---
 
 > [!NOTE]
-> **Build-Plan Audit & Interop Contract Locked:** Core identity (`AGENTS.md`, `CREW_PROTOCOL.md`, `README.md`, `.gitignore`) and the self-contained 5-phase Maestro Auto Run build playbook (`.maestro/playbooks/2026-11-23-DealMaker-Build/`) are audited against the canonical 13-Persona Crew Interoperability Contract (`8 harnesses`, exact `CREW_PIPELINE_ORDER`, unified `$CREW_CONFIG_DIR` 3-Tier Memory, `[CREW-PUSHBACK]`/`[CREW-SYNC]`/`[DEALMAKER-DEAL]` envelopes, vendored Dual Adaptive `assets/`, and hermetic tests).
+> **Full 5-Phase Crew Universe Build Complete & Verified:** All 8 harness manifests, native adapters, `PreToolUse` / `SessionStart` / `SubagentStart` / `UserPromptSubmit` hooks, exact 13-persona `CREW_PIPELINE_ORDER`, unified `$CREW_CONFIG_DIR` 3-Tier Memory engine, all 7 skills (`AGENTS.md` byte-for-byte mirrored to `skills/dealmaker/SKILL.md`), 2 native subagents, Crew Spark (`✦`) template, Dual Adaptive vendored `assets/`, hermetic 8-harness installer (`scripts/install-all.js`), and zero-dependency `npm test` suite are built and verified.
 
 ---
 
@@ -39,7 +39,7 @@
   - **Pushes back on over-promising unbuilt roadmap features & unverified certifications:** Refuses to sell unshipped capabilities, unauthorized discounts (`MeasureUp`), or unverified compliance claims (`RedLine` / Hard Copy Lock); appends censored `< 4096`-byte LF-only prospect gaps to `.rainmaker-inbox.jsonl` for `RainMaker` triage instead.
   - **Enforces `ExternalMessage` confirmation:** Every outbound outreach touchpoint or proposal send defaults to `Draft-Only` and pauses for explicit human confirmation before transmission — even inside automated **Crew Spark (`✦`)** flows.
 
-The core ruleset lives in [`AGENTS.md`](AGENTS.md) (`<= 110` lines) and mirrors `skills/dealmaker/SKILL.md` byte-for-byte once Phase 4 of the build playbook completes.
+The core ruleset lives in [`AGENTS.md`](AGENTS.md) (`<= 110` lines) and mirrors [`skills/dealmaker/SKILL.md`](skills/dealmaker/SKILL.md) byte-for-byte.
 
 ---
 

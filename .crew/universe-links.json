@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "projectSlug": "dealmaker",
+  "teamGroup": "THE CREW",
+  "role": "growth-sales-closer",
+  "canonicalAgentName": "DealMaker-AntiGravity",
+  "harness": "antigravity",
+  "upstreamDeps": [
+    "crew-app",
+    "headhoncho",
+    "rainmaker",
+    "storyteller",
+    "measureup",
+    "redline"
+  ],
+  "downstreamSubscribers": [
+    "crew-app",
+    "userchamp",
+    "measureup"
+  ],
+  "canonContracts": [
+    "crew-persona-contract-v1",
+    "13-persona-pipeline-order-v1",
+    "brand-typography-didot",
+    "3-tier-memory-unified-v1",
+    "external-message-confirm-v1"
+  ]
+}

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="DealMaker Quota Quinn Logo (Briefing Light)">
+  <defs>
+    <linearGradient id="bg-light" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FBF9F5"/>
+      <stop offset="100%" stop-color="#F3EFE6"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="72" fill="url(#bg-light)"/>
+  <rect x="26" y="26" width="460" height="460" rx="58" fill="#F3EFE6" stroke="#0F766E" stroke-width="10"/>
+  <rect x="44" y="44" width="424" height="424" rx="44" fill="none" stroke="#B45309" stroke-width="2.5" stroke-opacity="0.75"/>
+  <text x="218" y="302" text-anchor="middle" font-family="Didot, 'Bodoni MT', 'Playfair Display', Georgia, serif" font-size="238" font-weight="700" fill="#0F766E">C</text>
+  <path d="M 324.0,148.0 L 336.7,199.3 L 388.0,212.0 L 336.7,224.7 L 324.0,276.0 L 311.3,224.7 L 260.0,212.0 L 311.3,199.3 Z" fill="#B45309"/>
+  <rect x="276" y="286" width="22" height="42" rx="6" fill="#0F766E"/>
+  <rect x="308" y="264" width="22" height="64" rx="6" fill="#B45309"/>
+  <rect x="340" y="240" width="22" height="88" rx="6" fill="#E11D48"/>
+  <circle cx="412" cy="100" r="24" fill="#E11D48"/>
+  <path d="M 412.0,86.0 L 415.2,96.8 L 426.0,100.0 L 415.2,103.2 L 412.0,114.0 L 408.8,103.2 L 398.0,100.0 L 408.8,96.8 Z" fill="#FFFFFF"/>
+  <text x="256" y="388" text-anchor="middle" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="38" font-weight="700" letter-spacing="4" fill="#111827">DEALMAKER</text>
+  <text x="256" y="424" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" font-weight="600" letter-spacing="2.5" fill="#4B5563">QUOTA QUINN · CREW✦</text>
+</svg>

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="QUOTA QUINN Avatar (Deal-Room Dark)">
+  <defs>
+    <clipPath id="medallion-quinn-dark">
+      <circle cx="256" cy="256" r="218"/>
+    </clipPath>
+  </defs>
+  <rect width="512" height="512" rx="72" fill="#0B1120"/>
+  <circle cx="256" cy="256" r="224" fill="#111A2E" stroke="#14B8A6" stroke-width="10"/>
+  <circle cx="256" cy="256" r="208" fill="none" stroke="#273552" stroke-width="2"/>
+  <g clip-path="url(#medallion-quinn-dark)">
+    <text x="242" y="304" text-anchor="middle" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="250" font-weight="700" fill="#F59E0B" fill-opacity="0.16">C</text>
+    <path d="M104,442 L124,332 Q192,302 256,302 Q320,302 388,332 L408,442 Z" fill="#14B8A6"/>
+    <polygon points="214,310 298,310 256,426" fill="#F8FAFC"/>
+    <polygon points="196,308 224,312 252,424 202,374" fill="#0D9488"/>
+    <polygon points="316,308 288,312 260,424 310,374" fill="#0D9488"/>
+    <path d="M 256.0,322.0 L 260.6,337.4 L 276.0,342.0 L 260.6,346.6 L 256.0,362.0 L 251.4,346.6 L 236.0,342.0 L 251.4,337.4 Z" fill="#FBBF24"/>
+       <rect x="314" y="362" width="36" height="10" rx="5" fill="#FB7185"/>
+    <rect x="236" y="276" width="40" height="52" rx="14" fill="#F2C9A5"/>
+    <path d="M174,216 Q178,122 256,118 Q334,122 338,216 L334,296 Q296,312 256,304 Q216,312 176,288 Z" fill="#E2E8F0"/>
+    <ellipse cx="256" cy="226" rx="58" ry="70" fill="#F2C9A5"/>
+    <path d="M192,196 Q216,136 256,134 Q304,136 320,186 Q284,166 252,174 Q218,176 192,196 Z" fill="#E2E8F0"/>
+    <circle cx="234" cy="222" r="6" fill="#111827"/>
+       <circle cx="278" cy="222" r="6" fill="#111827"/>
+       <line x1="220" y1="206" x2="246" y2="203" stroke="#E2E8F0" stroke-width="4" stroke-linecap="round"/>
+       <line x1="266" y1="203" x2="292" y2="206" stroke="#E2E8F0" stroke-width="4" stroke-linecap="round"/>
+    <path d="M240,260 Q256,268 272,258" fill="none" stroke="#8B4F3B" stroke-width="4" stroke-linecap="round"/>
+    <path d="M 186.0,341.0 L 189.5,352.5 L 201.0,356.0 L 189.5,359.5 L 186.0,371.0 L 182.5,359.5 L 171.0,356.0 L 182.5,352.5 Z" fill="#FBBF24"/>
+  </g>
+  <circle cx="404" cy="108" r="26" fill="#FB7185"/>
+  <path d="M 404.0,93.0 L 407.5,104.5 L 419.0,108.0 L 407.5,111.5 L 404.0,123.0 L 400.5,111.5 L 389.0,108.0 L 400.5,104.5 Z" fill="#FFFFFF"/>
+  <rect x="128" y="438" width="256" height="36" rx="18" fill="#0B1120" stroke="#14B8A6" stroke-width="2.5"/>
+  <text x="256" y="461" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700" letter-spacing="2.4" fill="#F8FAFC">QUOTA QUINN · C✦</text>
+</svg>

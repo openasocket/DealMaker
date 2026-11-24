@@ -14,7 +14,7 @@
   - Verify `node -e "JSON.parse(require('fs').readFileSync('package.json','utf8'))"` exits 0 and no local filesystem paths appear in `SPEC.md`.
   - *Completed:* Created `LICENSE`, `SPEC.md`, and `package.json`; verified JSON parsing, exact shared pitch/scripts/bin fields, and zero local paths or forbidden terms in `SPEC.md`.
 
-- [ ] Create all 8-harness plugin manifests using the exact shared description pitch and matching the Crew Persona Contract split-hook layout (no `hooks` key in root `plugin.json`, `skills/plugin.json`, or `.github/plugin/plugin.json`; `hooks/hooks.json` must NOT exist):
+- [x] Create all 8-harness plugin manifests using the exact shared description pitch and matching the Crew Persona Contract split-hook layout (no `hooks` key in root `plugin.json`, `skills/plugin.json`, or `.github/plugin/plugin.json`; `hooks/hooks.json` must NOT exist):
   - `plugin.json` (`name: "dealmaker"`, `description`, `skills: "./skills"`)
   - `skills/plugin.json` (`name: "dealmaker"`, `version: "0.1.0"`, `description`, `skills: "."`)
   - `gemini-extension.json` (`name: "dealmaker"`, `version: "0.1.0"`, `description`, `contextFileName: "AGENTS.md"`)
@@ -25,6 +25,7 @@
   - `.github/copilot-instructions.md` referencing `AGENTS.md`, summarizing DealMaker's 3 Gates (`ICP-Qualified`, `Value-Not-Spam`, `Pipeline-Truth`), `[CREW-PUSHBACK]` triggers, and the non-negotiable `ExternalMessage` confirmation rule
   - `.grok-plugin/marketplace.json` (`name: "dealmaker"`, `plugins: [{ name: "dealmaker", description, source: "./skills", category: "growth" }]`)
   - Verify every created JSON file parses cleanly via a single `node -e` script, matches the exact shared pitch, and confirms `hooks` exists ONLY in `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`.
+  - *Completed:* Created all 8 JSON harness manifests and `.github/copilot-instructions.md`; verified JSON validity, verbatim shared pitch parity, split-hook layout (`hooks` only in `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`, no `hooks/hooks.json`), and clean Copilot instructions.
 
 - [ ] Implement `hooks/ensemble.js` and `hooks/lib.js` with zero external dependencies (Node built-ins only):
   - `hooks/ensemble.js`: defines the **EXACT** canonical 13-persona `CREW_PIPELINE_ORDER = ['headhoncho', 'rainmaker', 'propellerhead', 'neckbeard', 'hipster', 'edgelord', 'infrasmith', 'storyteller', 'cloutchaser', 'userchamp', 'redline', 'measureup', 'dealmaker']` and `CREW_STORE_FILES` mapping all 13 personas to `.<id>.json`. Implements `detectCrewEnsemble(selfId, cwd, env)` (honoring `CREW_SOLO_PERSONA=dealmaker`, checking Claude `settings.json` + marketplaces, Codex cache, Antigravity plugins, Gemini extensions, OpenCode plugins, Grok `installed-plugins`, and workspace store files) and `formatEnsembleRules(rawRulesText, ensembleInfo)` adapting `"End every reply with ..."` into domain-routed 13-Persona Crew Ensemble mode so multi-persona installs never stack competing footers or split-brain leader election.

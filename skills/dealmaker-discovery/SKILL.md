@@ -9,6 +9,7 @@ description: >
   for /dealmaker-discovery, "prep discovery call", "handle objection", "update
   objection playbook", or "log prospect feature gap".
 argument-hint: "[account-slug|prep|objection|gap]"
+disable-model-invocation: true
 ---
 
 # DealMaker — Discovery Prep, Objection Playbooks & Gap Routing (`/dealmaker-discovery`)

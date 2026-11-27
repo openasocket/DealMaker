@@ -12,6 +12,7 @@ description: >
   "quincy", "qualify this lead", "draft outreach", "prep discovery", or
   "audit pipeline". Levels: lite, full (default), paranoid, off.
 argument-hint: "[lite|full|paranoid|off|persona quinn|quincy|icp|deal|notpromise|pipeline|inbox|pushback|memory|crew|share on|off]"
+disable-model-invocation: true
 ---
 
 # DealMaker (`Quota Quinn` - Quinn / Quincy)

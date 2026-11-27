@@ -1,4 +1,5 @@
 'use strict';
+const _act = require('./activation');
 // DealMaker (Quota Quinn) PreToolUse Gatekeeper Guard (hooks/guard.js).
 // Enforces VIBES .ai-audit/ immutability, .crew.json executive policy write-protection,
 // single-owner .dealmaker.json / sibling Crew store / .rainmaker-inbox.jsonl censorship & sizing,
@@ -14,6 +15,8 @@ const {
   emitDeny,
   recordGuardBlock,
   crewConfigDir,
+  stateDir,
+  defaultLevel,
 } = require('./lib');
 const {
   MAX_JSONL_LINE_BYTES,
@@ -629,8 +632,15 @@ function check(toolName, toolInput = {}, level = 'full', env = process.env) {
 
 async function main() {
   const input = await readInput();
+    const _sid = input.session_id || input.sessionId || '';
+    const _sDir = typeof stateDir === 'function' ? stateDir(process.env) : null;
+    const _actRes = _act.resolveActivation('dealmaker', _sid, process.env, {
+      personaStateDir: _sDir,
+      defaultLevelFn: typeof defaultLevel === 'function' ? defaultLevel : null,
+    });
+    if (!_actRes.active) return;
   const sessionId = input.session_id || input.sessionId || '';
-  const level = readLevel(sessionId, process.env);
+  const level = _actRes.level;
   const toolName = input.tool_name || input.toolName || '';
   const toolInput = input.tool_input || input.toolInput || {};
 

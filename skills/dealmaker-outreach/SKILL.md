@@ -12,6 +12,7 @@ description: >
   /dealmaker-outreach, "draft warm intro", "write outreach", "follow up with
   prospect", or "audit cold email".
 argument-hint: "[account-slug|warm-intro|follow-up|audit-draft]"
+disable-model-invocation: true
 ---
 
 # DealMaker — Warm & Hyper-Personalized Outreach (`/dealmaker-outreach`)

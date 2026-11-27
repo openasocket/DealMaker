@@ -11,6 +11,7 @@ description: >
   /dealmaker-proposal, "write proposal", "build pilot MAP", "draft pricing
   deck", or "review commercial proposal".
 argument-hint: "[account-slug|pilot-map|deck|preflight]"
+disable-model-invocation: true
 ---
 
 # DealMaker — Shipped-Truth Proposals & 30-Day Pilot MAPs (`/dealmaker-proposal`)

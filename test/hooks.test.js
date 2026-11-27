@@ -52,6 +52,7 @@ function makeSandbox() {
     CODEX_HOME: path.join(homeDir, '.codex'),
     CREW_CONFIG_DIR: crewDir,
     DEALMAKER_STATE_DIR: stateDir,
+    CREW_ACTIVE_PERSONA: 'dealmaker',
   };
 
   return {

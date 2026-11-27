@@ -1078,7 +1078,7 @@ describe('DealMaker Hooks, Ensemble, Ledger, Handoffs, Guard, Prompt & Installer
         noPull: true,
       });
 
-      assert.equal(report.summary.totalHarnesses, 8);
+      assert.equal(report.summary.totalHarnesses, 9);
       assert.equal(report.summary.detectedCount, 8);
       assert.equal(report.summary.syncedCount, 8);
       assert.equal(report.shell, false);

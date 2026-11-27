@@ -10,6 +10,7 @@ description: >
   /dealmaker-pipeline, "audit pipeline", "review deals", "pipeline truth", or
   "prepare closed-won handoff".
 argument-hint: "[all|<DEAL-ID>|audit|handoff <DEAL-ID>]"
+disable-model-invocation: true
 ---
 
 # DealMaker — Pipeline-Truth Audit & `UserChamp` Handoffs (`/dealmaker-pipeline`)

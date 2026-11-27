@@ -10,6 +10,7 @@ description: >
   "qualify this account", "score this prospect", or "should we pursue this
   logo".
 argument-hint: "[account-slug or segment|define|score|disqualify]"
+disable-model-invocation: true
 ---
 
 # DealMaker — ICP Qualification & Early Disqualification (`/dealmaker-icp`)

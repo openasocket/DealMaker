@@ -1,4 +1,5 @@
 'use strict';
+const _act = require('./activation');
 // SubagentStart: session context does not automatically propagate to spawned child subagents.
 // Inject compact DealMaker (Quota Quinn) gates (ICP-Qualified, Value-Not-Spam, Pipeline-Truth),
 // ExternalMessage confirmation lock, [CREW-PUSHBACK] trigger rules, roadmapDoNotPromise,
@@ -11,6 +12,8 @@ const {
   personaLabel,
   emitContext,
   detectCrewEnsemble,
+  stateDir,
+  defaultLevel,
 } = require('./lib');
 const { readLedger, formatLedgerContext } = require('./ledger');
 const {
@@ -91,7 +94,26 @@ function buildSubagentContext(input = {}, env = process.env) {
 async function main() {
   if (String(process.env.DEALMAKER_SUBAGENTS || '') === '0') return;
   const input = await readInput();
-  const text = buildSubagentContext(input, process.env);
+  const _sid = input.session_id || input.sessionId || '';
+  const _cwd0 = input.cwd || process.cwd();
+  const _ens0 = detectCrewEnsemble('dealmaker', _cwd0, process.env);
+  if (_act.isSubagentUtilityOrSibling('dealmaker', input, _ens0)) return;
+  const _selfSub = _act.isSubagentTargetingSelf('dealmaker', input);
+  const _sDir = typeof stateDir === 'function' ? stateDir(process.env) : null;
+  const _actRes = _act.resolveActivation('dealmaker', _sid, process.env, {
+    personaStateDir: _sDir,
+    defaultLevelFn: typeof defaultLevel === 'function' ? defaultLevel : null,
+  });
+  if (!_selfSub && !_actRes.active) return;
+  const level = _actRes.active ? _actRes.level : (typeof defaultLevel === 'function' && defaultLevel(process.env) !== 'off' ? defaultLevel(process.env) : 'full');
+  if (!_selfSub && _actRes.mode === 'crew') {
+    if (_ens0.isEnsembleLeader || (_ens0.installedPeers && _ens0.installedPeers.length <= 1)) {
+      const roster = _act.formatCrewRosterBanner(_ens0, level);
+      if (roster) emitContext('SubagentStart', roster);
+    }
+    return;
+  }
+  const text = buildSubagentContext(input, { ...process.env, DEALMAKER_LEVEL: level });
   if (text) {
     emitContext('SubagentStart', text);
   }

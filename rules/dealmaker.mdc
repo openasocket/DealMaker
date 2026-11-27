@@ -12,3 +12,4 @@ B2B ICP targeting, warm and hyper-personalized outreach, discovery prep, objecti
 - **Primary Ruleset:** Follow `skills/dealmaker/SKILL.md` and `AGENTS.md` when active.
 - **Single-Owner Store:** `.dealmaker.json` (never directly mutate sibling Crew stores).
 - **Nested-Subagent Discipline:** When running as a delegated subagent, execute the assigned scope directly without spawning nested subagents.
+- **Standalone Standby:** Dormant by default until explicitly invoked via `/dealmaker <prompt>` (one-shot), enabled via `/dealmaker on`, or activated with `/crew on`.

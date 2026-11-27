@@ -12,6 +12,7 @@ description: >
   /dealmaker-memory, "inspect memory", "pin memory", "edit memory", "forget
   memory", or "reset memory".
 argument-hint: "[inspect|pin <id>|unpin <id>|edit <id> <summary>|forget <id>|reset [bucket|all]]"
+disable-model-invocation: true
 ---
 
 # DealMaker — Unified `$CREW_CONFIG_DIR` 3-Tier Memory Inspector (`/dealmaker-memory`)

@@ -350,10 +350,10 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
     const parsed = JSON.parse(res.stdout);
     assert.equal(parsed.dryRun, true);
     assert.equal(parsed.shell, false);
-    assert.equal(parsed.summary.totalHarnesses, 8);
+    assert.equal(parsed.summary.totalHarnesses, 9);
     assert.deepEqual(
       parsed.harnesses.map((h) => h.id),
-      ['claude', 'codex', 'grok', 'antigravity', 'gemini', 'copilot', 'pi', 'opencode']
+      ['claude', 'codex', 'grok', 'antigravity', 'gemini', 'copilot', 'pi', 'opencode', 'cursor']
     );
     assert.ok(parsed.registry, 'Expected dry-run JSON report to include Crew Presence Registry metadata');
     assert.equal(parsed.registry.status, 'would-register');

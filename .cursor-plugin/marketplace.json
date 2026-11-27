@@ -1,0 +1,17 @@
+{
+  "name": "dealmaker",
+  "owner": {
+    "name": "dealmaker contributors"
+  },
+  "metadata": {
+    "description": "B2B ICP targeting, warm and hyper-personalized outreach, discovery prep, objection playbooks, and proposal decks — grounded in shipped reality and explicit outbound confirmation.",
+    "version": "0.1.1"
+  },
+  "plugins": [
+    {
+      "name": "dealmaker",
+      "source": "./",
+      "description": "B2B ICP targeting, warm and hyper-personalized outreach, discovery prep, objection playbooks, and proposal decks — grounded in shipped reality and explicit outbound confirmation."
+    }
+  ]
+}

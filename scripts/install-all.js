@@ -14,6 +14,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { syncCursorHarness, mergeCursorHooksJson } = require('./cursor-sync');
 const {
   PERSONA_ID_RE,
   CORE_PERSONA_IDS,
@@ -42,6 +43,8 @@ const SYNC_ITEMS = [
   'crew-persona.json',
   'gemini-extension.json',
   '.claude-plugin',
+  '.cursor-plugin',
+  'rules',
   '.codex-plugin',
   '.github',
   '.grok-plugin',
@@ -1352,6 +1355,7 @@ function syncAllHarnesses(options = {}) {
     syncCopilotHarness(ctx),
     syncPiHarness(ctx),
     syncOpenCodeHarness(ctx),
+    syncCursorHarness({ rootDir: ctx.repoRoot, pluginId: 'dealmaker', version: ctx.version, env: ctx.env, home: ctx.home, dryRun: ctx.dryRun, syncItems: SYNC_ITEMS }),
   ];
 
   const registry = registerCrewPresence({ repoRoot, home, env, dryRun });
@@ -1445,6 +1449,8 @@ function main() {
 }
 
 module.exports = {
+  syncCursorHarness,
+  mergeCursorHooksJson,
   PLUGIN_ID,
   REPO_SLUG,
   SYNC_ITEMS,

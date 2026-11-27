@@ -1,0 +1,24 @@
+{
+  "name": "dealmaker",
+  "displayName": "DealMaker",
+  "version": "0.1.1",
+  "description": "B2B ICP targeting, warm and hyper-personalized outreach, discovery prep, objection playbooks, and proposal decks — grounded in shipped reality and explicit outbound confirmation.",
+  "author": {
+    "name": "dealmaker contributors"
+  },
+  "license": "MIT",
+  "keywords": [
+    "sales",
+    "b2b-icp",
+    "outreach",
+    "revenue-closer",
+    "pipeline-truth",
+    "multi-agent-crew",
+    "crew-spark",
+    "vibes"
+  ],
+  "rules": "./rules",
+  "skills": "./skills",
+  "agents": "./agents",
+  "hooks": "./hooks/cursor-hooks.json"
+}

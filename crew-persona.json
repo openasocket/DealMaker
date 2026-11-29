@@ -7,7 +7,7 @@
   "squad": "growth",
   "pipelinePriority": 130,
   "storeFile": ".dealmaker.json",
-  "wireEnvelope": "[DEALMAKER-DEAL]",
+  "wireEnvelope": "[DEALMAKER-PROPOSAL]",
   "alterEgos": [
     {
       "id": "quincy",

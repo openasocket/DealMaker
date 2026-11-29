@@ -381,7 +381,7 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
     assert.equal(manifest.squad, 'growth');
     assert.equal(manifest.pipelinePriority, 130);
     assert.equal(manifest.storeFile, '.dealmaker.json');
-    assert.equal(manifest.wireEnvelope, '[DEALMAKER-DEAL]');
+    assert.equal(manifest.wireEnvelope, '[DEALMAKER-PROPOSAL]');
     assert.deepEqual(manifest.alterEgos, [
       { id: 'quincy', name: 'Quota Quincy' },
       { id: 'quinn', name: 'Quota Quinn' },

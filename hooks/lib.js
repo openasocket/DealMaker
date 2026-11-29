@@ -18,6 +18,15 @@ const {
   detectCrewEnsemble,
   formatEnsembleRules,
 } = require('./ensemble');
+const {
+  VALID_TOOLING_MODES,
+  normalizeToolingMode,
+  resolveToolingPolicy,
+  evaluateToolingRuntime,
+  loadToolingPrompt,
+  formatShellCommand,
+  formatToolingDirective,
+} = require('./tooling');
 
 const LEVELS = ['lite', 'full', 'paranoid'];
 const DEFAULT_LEVEL = 'full';
@@ -336,4 +345,11 @@ module.exports = {
   getSiblingStoreFiles,
   detectCrewEnsemble,
   formatEnsembleRules,
+  VALID_TOOLING_MODES,
+  normalizeToolingMode,
+  resolveToolingPolicy,
+  evaluateToolingRuntime,
+  loadToolingPrompt,
+  formatShellCommand,
+  formatToolingDirective,
 };

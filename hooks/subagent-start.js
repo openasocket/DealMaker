@@ -14,6 +14,8 @@ const {
   detectCrewEnsemble,
   stateDir,
   defaultLevel,
+  evaluateToolingRuntime,
+  formatToolingDirective,
 } = require('./lib');
 const { readLedger, formatLedgerContext } = require('./ledger');
 const {
@@ -57,6 +59,14 @@ function buildSubagentContext(input = {}, env = process.env) {
   }
 
   const blocks = [headerLines.join('\n')];
+  try {
+    const toolingDirective = formatToolingDirective(evaluateToolingRuntime({ cwd, env }));
+    if (toolingDirective) {
+      blocks.push(toolingDirective);
+    }
+  } catch {
+    // Best-effort standalone tooling posture
+  }
 
   try {
     const digest = formatLedgerContext(cwd, env, {

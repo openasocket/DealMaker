@@ -21,6 +21,8 @@ const {
   formatEnsembleRules,
   defaultLevel,
   stateDir,
+  evaluateToolingRuntime,
+  formatToolingDirective,
 } = require('./lib');
 const {
   readLedger,
@@ -86,6 +88,14 @@ function buildSessionContext(input = {}, env = process.env) {
   const ensembleInfo = detectCrewEnsemble('dealmaker', cwd, env);
 
   const blocks = [formatEnsembleRules(rules(level, persona), ensembleInfo)];
+  try {
+    const toolingDirective = formatToolingDirective(evaluateToolingRuntime({ cwd, env }));
+    if (toolingDirective) {
+      blocks.push(toolingDirective);
+    }
+  } catch {
+    // Best-effort standalone tooling posture
+  }
   const hasPersistedLedger =
     fs.existsSync(sharedLedgerFile(cwd)) || fs.existsSync(localLedgerFile(cwd, env));
 

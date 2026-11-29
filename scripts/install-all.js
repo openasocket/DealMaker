@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 'use strict';
+
+const { migrateCodexConfig } = require('./codex-config');
 // DealMaker (Quota Quinn) — Hermetic 1-Command Cross-Platform 8-Harness Installer & Updater
 // Repository: https://github.com/openasocket/DealMaker
 // Zero external dependencies (Node.js >= 18 built-ins only).
@@ -24,6 +26,13 @@ const {
   RESERVED_PERSONA_IDS,
   findDescriptorSensitiveViolation,
 } = require('../hooks/ensemble');
+const {
+  VALID_TOOLING_MODES,
+  normalizeToolingMode,
+  findBinaryOnPath,
+  resolveToolingPolicy,
+  persistToolingConfig,
+} = require('../hooks/tooling');
 
 const PLUGIN_ID = 'dealmaker';
 const REPO_SLUG = 'openasocket/DealMaker';
@@ -145,71 +154,6 @@ function hasTrailingSpaceOrDot(rawPath) {
     if (/[ .]$/.test(seg)) return true;
   }
   return /[ .]$/.test(s);
-}
-
-function isExecutableFile(filePath, platform = process.platform) {
-  try {
-    const stat = fs.statSync(filePath);
-    if (!stat.isFile()) return false;
-    if (platform === 'win32') return true;
-    fs.accessSync(filePath, fs.constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function findBinaryOnPath(name, env = process.env, platform = process.platform) {
-  const bin = String(name || '').trim();
-  if (!bin || CONTROL_CHAR_RE.test(bin) || bin.includes('/') || bin.includes('\\') || bin.includes('..')) {
-    return null;
-  }
-
-  const effectiveEnv = env && typeof env === 'object' ? env : process.env;
-  const pathValue = effectiveEnv.PATH || effectiveEnv.Path || '';
-  if (!pathValue) return null;
-
-  const delimiter = platform === 'win32' ? ';' : ':';
-  const dirs = String(pathValue)
-    .split(delimiter)
-    .map((d) => d.trim().replace(/^"(.*)"$/, '$1'))
-    .filter(Boolean);
-
-  let exts = [''];
-  if (platform === 'win32') {
-    const rawExt = String(effectiveEnv.PATHEXT || '.EXE;.CMD;.BAT;.COM')
-      .split(';')
-      .map((e) => e.trim())
-      .filter(Boolean);
-    const hasExt = /\.[A-Za-z0-9]+$/.test(bin);
-    if (hasExt) {
-      exts = [''];
-    } else {
-      // Prefer .exe before .cmd/.bat shims so native binaries are chosen first
-      const sorted = rawExt.slice().sort((a, b) => {
-        const rank = (x) => {
-          const u = x.toUpperCase();
-          if (u === '.EXE') return 0;
-          if (u === '.COM') return 1;
-          if (u === '.CMD') return 2;
-          if (u === '.BAT') return 3;
-          return 4;
-        };
-        return rank(a) - rank(b);
-      });
-      exts = ['', ...sorted];
-    }
-  }
-
-  for (const dir of dirs) {
-    for (const ext of exts) {
-      const candidate = path.join(dir, `${bin}${ext}`);
-      if (isExecutableFile(candidate, platform)) {
-        return candidate;
-      }
-    }
-  }
-  return null;
 }
 
 function isContainedWithin(parentDir, childPath) {
@@ -1004,6 +948,7 @@ function syncClaudeHarness({ repoRoot, version, home, env, dryRun }) {
 function syncCodexHarness({ repoRoot, version, home, env, dryRun }) {
   const codexRoot = env.CODEX_HOME || path.join(home, '.codex');
   const binaryPath = findBinaryOnPath('codex', env);
+  migrateCodexConfig({ home, env, binary: binaryPath, dryRun });
   const detected = Boolean(binaryPath) || fs.existsSync(codexRoot);
 
   const cacheRoot = path.join(codexRoot, 'plugins', 'cache');
@@ -1343,6 +1288,13 @@ function syncAllHarnesses(options = {}) {
   const noPull = Boolean(options.noPull);
   const version = readPackageVersion(repoRoot);
 
+  const toolingPolicy = resolveToolingPolicy({
+    sloptimizeMode: options.sloptimizeMode,
+    graphNavigationMode: options.graphNavigationMode,
+    env,
+    homeDir: home,
+  });
+
   const pull = maybePullRepo({ repoRoot, env, dryRun, noPull });
   const ctx = { repoRoot, version, home, env, dryRun };
 
@@ -1359,6 +1311,7 @@ function syncAllHarnesses(options = {}) {
   ];
 
   const registry = registerCrewPresence({ repoRoot, home, env, dryRun });
+  const tooling = persistToolingConfig({ homeDir: home, env, tooling: toolingPolicy, dryRun });
 
   const detectedCount = harnesses.filter((h) => h.detected).length;
   const syncedCount = harnesses.filter((h) => h.status === 'synced' || h.status === 'would-sync').length;
@@ -1375,6 +1328,7 @@ function syncAllHarnesses(options = {}) {
     syncItemsCount: SYNC_ITEMS.length,
     pull,
     registry,
+    tooling,
     summary: {
       totalHarnesses: harnesses.length,
       detectedCount,
@@ -1404,42 +1358,110 @@ function formatSyncReport(report) {
       `${regMarker} Crew Presence Registry (${report.registry.id}): ${report.registry.status} -> ${report.registry.descriptorPath} (presence log: ${report.registry.presencePath})`
     );
   }
+  if (report.tooling) {
+    const toolMarker = report.dryRun ? '[DRY]' : '[OK ]';
+    lines.push(
+      `${toolMarker} Tooling Policy: sloptimize=${report.tooling.sloptimize} · graph-nav=${report.tooling.graphNavigation} (${report.tooling.status} -> ${report.tooling.configPath})`
+    );
+  }
   return `${lines.join('\n')}\n`;
 }
 
 function parseCliArgs(argv = process.argv.slice(2)) {
-  const opts = { dryRun: false, json: false, noPull: false, help: false };
-  for (const arg of argv) {
+  const opts = {
+    dryRun: false,
+    json: false,
+    noPull: false,
+    help: false,
+    sloptimizeMode: undefined,
+    graphNavigationMode: undefined,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
     if (arg === '--dry-run') opts.dryRun = true;
     else if (arg === '--json') opts.json = true;
     else if (arg === '--no-pull') opts.noPull = true;
     else if (arg === '--help' || arg === '-h') opts.help = true;
+    else if (arg === '--sloptimize') {
+      const next = argv[i + 1];
+      if (typeof next === 'string' && !next.startsWith('-')) {
+        opts.sloptimizeMode = normalizeToolingMode(next, '--sloptimize', { allowEmpty: false });
+        i += 1;
+      } else {
+        opts.sloptimizeMode = 'enabled';
+      }
+    } else if (arg === '--no-sloptimize') {
+      opts.sloptimizeMode = 'disabled';
+    } else if (arg.startsWith('--sloptimize=')) {
+      opts.sloptimizeMode = normalizeToolingMode(
+        arg.slice('--sloptimize='.length),
+        '--sloptimize',
+        { allowEmpty: false }
+      );
+    } else if (arg === '--graph-nav') {
+      const next = argv[i + 1];
+      if (typeof next === 'string' && !next.startsWith('-')) {
+        opts.graphNavigationMode = normalizeToolingMode(next, '--graph-nav', { allowEmpty: false });
+        i += 1;
+      } else {
+        opts.graphNavigationMode = 'enabled';
+      }
+    } else if (arg === '--no-graph-nav') {
+      opts.graphNavigationMode = 'disabled';
+    } else if (arg.startsWith('--graph-nav=')) {
+      opts.graphNavigationMode = normalizeToolingMode(
+        arg.slice('--graph-nav='.length),
+        '--graph-nav',
+        { allowEmpty: false }
+      );
+    }
   }
   return opts;
 }
 
 function main() {
-  const opts = parseCliArgs(process.argv.slice(2));
+  let opts;
+  try {
+    opts = parseCliArgs(process.argv.slice(2));
+  } catch (err) {
+    process.stderr.write(`Error: ${err.message}\n`);
+    process.exitCode = 1;
+    return;
+  }
+
   if (opts.help) {
     process.stdout.write(
       [
         'DealMaker 8-Harness Installer & Updater (Quota Quinn)',
-        'Usage: node scripts/install-all.js [--dry-run] [--json] [--no-pull]',
+        'Usage: node scripts/install-all.js [--dry-run] [--json] [--no-pull] [--sloptimize[=auto|enabled|disabled]] [--no-sloptimize] [--graph-nav[=auto|enabled|disabled]] [--no-graph-nav]',
         '',
         'Options:',
-        '  --dry-run   Preview detected harnesses and planned updates without mutating files',
-        '  --json      Emit machine-readable JSON report covering all 8 harnesses',
-        '  --no-pull   Skip git pull --ff-only before syncing',
+        '  --dry-run                         Preview detected harnesses and planned updates without mutating files',
+        '  --json                            Emit machine-readable JSON report covering all harnesses and tooling policy',
+        '  --no-pull                         Skip git pull --ff-only before syncing',
+        '  --sloptimize[=auto|enabled|disabled]  Configure SlopTimize (st) token-savings mode (default: CREW_SLOPTIMIZE_MODE or auto)',
+        '  --no-sloptimize                   Disable SlopTimize (st) prefixing cleanly (alias for --sloptimize=disabled)',
+        '  --graph-nav[=auto|enabled|disabled]   Configure RustyGraphify graph-navigation mode (default: CREW_GRAPH_NAVIGATION_MODE or auto)',
+        '  --no-graph-nav                    Disable graph navigation cleanly (alias for --graph-nav=disabled)',
         '',
       ].join('\n')
     );
     return;
   }
 
-  const report = syncAllHarnesses({
-    dryRun: opts.dryRun,
-    noPull: opts.noPull,
-  });
+  let report;
+  try {
+    report = syncAllHarnesses({
+      dryRun: opts.dryRun,
+      noPull: opts.noPull,
+      sloptimizeMode: opts.sloptimizeMode,
+      graphNavigationMode: opts.graphNavigationMode,
+    });
+  } catch (err) {
+    process.stderr.write(`Error: ${err.message}\n`);
+    process.exitCode = 1;
+    return;
+  }
 
   if (opts.json) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
@@ -1457,6 +1479,11 @@ module.exports = {
   HARNESS_IDS,
   SAFE_PERSONA_ID_RE,
   SHELL_META_RE,
+  VALID_TOOLING_MODES,
+  normalizeToolingMode,
+  resolveToolingPolicy,
+  persistToolingConfig,
+  parseCliArgs,
   findBinaryOnPath,
   scrubChildEnv,
   resolveCmdShim,

@@ -18,6 +18,12 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { syncCursorHarness, mergeCursorHooksJson } = require('./cursor-sync');
 const {
+  normalizeAntigravityMode,
+  resolveAntigravityMode,
+  applyAntigravityPluginMode,
+  syncAntigravityGlobalRule,
+} = require('./antigravity-mode');
+const {
   PERSONA_ID_RE,
   CORE_PERSONA_IDS,
   CORE_PERSONA_PRIORITIES,
@@ -1061,12 +1067,13 @@ function syncGrokHarness({ repoRoot, version, home, env, dryRun }) {
   };
 }
 
-function syncAntigravityHarness({ repoRoot, home, env, dryRun }) {
+function syncAntigravityHarness({ repoRoot, home, env, dryRun, antigravityMode }) {
   const pluginsRoot = path.join(home, '.gemini', 'config', 'plugins');
   const agyCliDir = path.join(home, '.gemini', 'antigravity-cli');
   const binaryPath = findBinaryOnPath('agy', env) || findBinaryOnPath('antigravity', env);
   const detected = Boolean(binaryPath) || fs.existsSync(pluginsRoot) || fs.existsSync(agyCliDir);
   const targetDir = path.join(pluginsRoot, PLUGIN_ID);
+  const resolvedMode = normalizeAntigravityMode(antigravityMode, '--antigravity-mode');
 
   if (!detected) {
     return {
@@ -1076,12 +1083,36 @@ function syncAntigravityHarness({ repoRoot, home, env, dryRun }) {
       binaryPath: null,
       status: 'skipped',
       targetDir,
+      antigravityMode: resolvedMode,
       pruned: [],
       actions: [],
     };
   }
 
-  syncBundleToDir(repoRoot, targetDir, dryRun);
+  const actions = [`sync plugin bundle -> ${targetDir} (mode=${resolvedMode})`];
+
+  if (!dryRun) {
+    assertNotSymlinkIfExists(pluginsRoot, 'Antigravity plugins dir');
+    assertNotSymlinkIfExists(targetDir, 'Antigravity plugin dir');
+    assertNotSymlinkIfExists(path.join(targetDir, 'agents'), 'Antigravity agents dir');
+    const disabledAgentsDir = path.join(targetDir, 'agents.disabled');
+    assertNotSymlinkIfExists(disabledAgentsDir, 'Antigravity disabled agents dir');
+    if (resolvedMode === 'agents' && fs.existsSync(disabledAgentsDir)) {
+      fs.rmSync(disabledAgentsDir, { recursive: true, force: true });
+    }
+    syncBundleToDir(repoRoot, targetDir, false);
+    applyAntigravityPluginMode(targetDir, resolvedMode);
+    if (fs.existsSync(targetDir)) {
+      syncAntigravityGlobalRule(home, resolvedMode);
+    }
+  }
+
+  actions.push(
+    resolvedMode === 'skills'
+      ? `apply mode=${resolvedMode} (agents -> agents.disabled, sync GEMINI.md rule)`
+      : `apply mode=${resolvedMode} (agents active, remove GEMINI.md 1x rule)`
+  );
+
   return {
     id: 'antigravity',
     name: 'Antigravity CLI',
@@ -1089,8 +1120,9 @@ function syncAntigravityHarness({ repoRoot, home, env, dryRun }) {
     binaryPath,
     status: dryRun ? 'would-sync' : 'synced',
     targetDir,
+    antigravityMode: resolvedMode,
     pruned: [],
-    actions: [`sync plugin bundle -> ${targetDir}`],
+    actions,
   };
 }
 
@@ -1294,9 +1326,10 @@ function syncAllHarnesses(options = {}) {
     env,
     homeDir: home,
   });
+  const antigravityMode = resolveAntigravityMode(options, env);
 
   const pull = maybePullRepo({ repoRoot, env, dryRun, noPull });
-  const ctx = { repoRoot, version, home, env, dryRun };
+  const ctx = { repoRoot, version, home, env, dryRun, antigravityMode };
 
   const harnesses = [
     syncClaudeHarness(ctx),
@@ -1324,6 +1357,7 @@ function syncAllHarnesses(options = {}) {
     version,
     dryRun,
     noPull,
+    antigravityMode,
     shell: false,
     syncItemsCount: SYNC_ITEMS.length,
     pull,
@@ -1364,6 +1398,13 @@ function formatSyncReport(report) {
       `${toolMarker} Tooling Policy: sloptimize=${report.tooling.sloptimize} · graph-nav=${report.tooling.graphNavigation} (${report.tooling.status} -> ${report.tooling.configPath})`
     );
   }
+  if (report.antigravityMode) {
+    const agyHarness = (report.harnesses || []).find((h) => h.id === 'antigravity');
+    const agyMarker = agyHarness && agyHarness.detected ? (report.dryRun ? '[DRY]' : '[OK ]') : '[---]';
+    lines.push(
+      `${agyMarker} Antigravity Mode: ${report.antigravityMode} (${report.antigravityMode === 'skills' ? '1x quota-safe skills' : '4x custom agents'})`
+    );
+  }
   return `${lines.join('\n')}\n`;
 }
 
@@ -1375,6 +1416,7 @@ function parseCliArgs(argv = process.argv.slice(2)) {
     help: false,
     sloptimizeMode: undefined,
     graphNavigationMode: undefined,
+    antigravityMode: undefined,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -1414,6 +1456,25 @@ function parseCliArgs(argv = process.argv.slice(2)) {
         '--graph-nav',
         { allowEmpty: false }
       );
+    } else if (arg === '--antigravity-mode') {
+      const next = argv[i + 1];
+      if (typeof next !== 'string' || next.startsWith('-')) {
+        normalizeAntigravityMode('', '--antigravity-mode', { requireValue: true });
+      }
+      opts.antigravityMode = normalizeAntigravityMode(next, '--antigravity-mode', {
+        requireValue: true,
+      });
+      i += 1;
+    } else if (arg.startsWith('--antigravity-mode=')) {
+      opts.antigravityMode = normalizeAntigravityMode(
+        arg.slice('--antigravity-mode='.length),
+        '--antigravity-mode',
+        { requireValue: true }
+      );
+    } else if (arg === '--antigravity-skills') {
+      opts.antigravityMode = 'skills';
+    } else if (arg === '--antigravity-agents') {
+      opts.antigravityMode = 'agents';
     }
   }
   return opts;
@@ -1433,7 +1494,7 @@ function main() {
     process.stdout.write(
       [
         'DealMaker 8-Harness Installer & Updater (Quota Quinn)',
-        'Usage: node scripts/install-all.js [--dry-run] [--json] [--no-pull] [--sloptimize[=auto|enabled|disabled]] [--no-sloptimize] [--graph-nav[=auto|enabled|disabled]] [--no-graph-nav]',
+        'Usage: node scripts/install-all.js [--dry-run] [--json] [--no-pull] [--sloptimize[=auto|enabled|disabled]] [--no-sloptimize] [--graph-nav[=auto|enabled|disabled]] [--no-graph-nav] [--antigravity-mode=<skills|agents>] [--antigravity-skills] [--antigravity-agents]',
         '',
         'Options:',
         '  --dry-run                         Preview detected harnesses and planned updates without mutating files',
@@ -1443,6 +1504,9 @@ function main() {
         '  --no-sloptimize                   Disable SlopTimize (st) prefixing cleanly (alias for --sloptimize=disabled)',
         '  --graph-nav[=auto|enabled|disabled]   Configure RustyGraphify graph-navigation mode (default: CREW_GRAPH_NAVIGATION_MODE or auto)',
         '  --no-graph-nav                    Disable graph navigation cleanly (alias for --graph-nav=disabled)',
+        '  --antigravity-mode=<skills|agents>    Toggle Antigravity 1x skills mode vs 4x custom agents (default: CREW_ANTIGRAVITY_MODE or skills)',
+        '  --antigravity-skills              Alias for --antigravity-mode=skills (1x quota-safe skills)',
+        '  --antigravity-agents              Alias for --antigravity-mode=agents (re-enable Antigravity custom agents)',
         '',
       ].join('\n')
     );
@@ -1456,6 +1520,7 @@ function main() {
       noPull: opts.noPull,
       sloptimizeMode: opts.sloptimizeMode,
       graphNavigationMode: opts.graphNavigationMode,
+      antigravityMode: opts.antigravityMode,
     });
   } catch (err) {
     process.stderr.write(`Error: ${err.message}\n`);
@@ -1483,6 +1548,10 @@ module.exports = {
   normalizeToolingMode,
   resolveToolingPolicy,
   persistToolingConfig,
+  normalizeAntigravityMode,
+  resolveAntigravityMode,
+  applyAntigravityPluginMode,
+  syncAntigravityGlobalRule,
   parseCliArgs,
   findBinaryOnPath,
   scrubChildEnv,

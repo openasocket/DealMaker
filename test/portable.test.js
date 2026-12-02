@@ -26,7 +26,6 @@ const REQUIRED_FILES = [
   'favicon.ico',
   // 8-harness manifests & adapters
   'plugin.json',
-  'skills/plugin.json',
   'gemini-extension.json',
   '.claude-plugin/plugin.json',
   '.claude-plugin/marketplace.json',
@@ -221,16 +220,20 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
     const claudePlugin = readRepoJson('.claude-plugin/plugin.json');
     const codexPlugin = readRepoJson('.codex-plugin/plugin.json');
     const rootPlugin = readRepoJson('plugin.json');
-    const skillsPlugin = readRepoJson('skills/plugin.json');
+    const grokMarketplace = readRepoJson('.grok-plugin/marketplace.json');
     const copilotPlugin = readRepoJson('.github/plugin/plugin.json');
     const geminiExt = readRepoJson('gemini-extension.json');
+    const pkg = readRepoJson('package.json');
 
+    assert.equal(fs.existsSync(path.join(REPO_ROOT, 'skills', 'plugin.json')), false, 'stray skills/plugin.json MUST NOT exist');
     assert.deepEqual(claudePlugin.hooks, ['./hooks/claude-hooks.json']);
-    assert.equal(codexPlugin.hooks, './hooks/claude-hooks.json');
+    assert.equal(Object.prototype.hasOwnProperty.call(codexPlugin, 'hooks'), false);
     assert.equal(Object.prototype.hasOwnProperty.call(rootPlugin, 'hooks'), false);
-    assert.equal(Object.prototype.hasOwnProperty.call(skillsPlugin, 'hooks'), false);
     assert.equal(Object.prototype.hasOwnProperty.call(copilotPlugin, 'hooks'), false);
-    assert.equal(skillsPlugin.skills, '.');
+    assert.equal(rootPlugin.version, pkg.version);
+    assert.equal(rootPlugin.skills, './skills');
+    assert.equal(rootPlugin.agents, './agents');
+    assert.equal(grokMarketplace.plugins[0].source, './');
     assert.equal(geminiExt.contextFileName, 'AGENTS.md');
   });
 
@@ -287,7 +290,6 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
   it('enforces shared description pitch parity across all 10 manifests and README.md', () => {
     assert.equal(readRepoJson('package.json').description, SHARED_PITCH);
     assert.equal(readRepoJson('plugin.json').description, SHARED_PITCH);
-    assert.equal(readRepoJson('skills/plugin.json').description, SHARED_PITCH);
     assert.equal(readRepoJson('gemini-extension.json').description, SHARED_PITCH);
     assert.equal(readRepoJson('.claude-plugin/plugin.json').description, SHARED_PITCH);
     const claudeMkt = readRepoJson('.claude-plugin/marketplace.json');

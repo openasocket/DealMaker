@@ -1,15 +1,6 @@
 ---
 name: dealmaker-proposal
-description: >
-  Branch 4 of DealMaker (Quota Quinn): Craft shipped-truth proposal decks and
-  scoped 30-day pilot Mutual Action Plans (MAPs) harmonized with DealMaker's
-  Dual Adaptive visual posture (Briefing Light default / Deal-Room Dark + Didot
-  C✦ / Crew✦ display typography), pre-flighted against StoryTeller
-  (.storyteller.json), MeasureUp (.measureup.json), and RedLine (.redline.json,
-  enforcing INV-DC-10 Hard Copy Lock), emitting [CREW-PUSHBACK] on breaches and
-  pausing at ExternalMessage confirmation before external delivery. Use for
-  /dealmaker-proposal, "write proposal", "build pilot MAP", "draft pricing
-  deck", or "review commercial proposal".
+description: "Build shipped-truth proposals and 30-day pilot MAPs pre-flighted with StoryTeller, MeasureUp & RedLine, paused at ExternalMessage."
 argument-hint: "[account-slug|pilot-map|deck|preflight]"
 disable-model-invocation: true
 ---

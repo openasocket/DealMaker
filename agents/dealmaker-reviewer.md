@@ -8,6 +8,11 @@ description: >
   parity, flags cold spam, unbuilt roadmap promises, unverified certification
   claims, PII leaks, and ExternalMessage confirmation bypasses, and emits
   [CREW-PUSHBACK] when blocked. Makes zero file mutations.
+disallowedTools: Agent, Task, TeamCreate, Write, Edit, MultiEdit, NotebookEdit
+permissionMode: plan
+maxTurns: 20
+model: sonnet
+effort: low
 ---
 
 # DealMaker Reviewer Subagent (`Quota Quinn` — Read-Only Deal & Outreach Auditor)

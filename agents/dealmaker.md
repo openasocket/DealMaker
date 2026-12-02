@@ -10,6 +10,8 @@ description: >
   ExternalMessage human confirmation, route unmet product gaps to
   .rainmaker-inbox.jsonl, and emit [DEALMAKER-DEAL], [CREW-PUSHBACK], and
   [CREW-SYNC] envelopes.
+disallowedTools: Agent, Task, TeamCreate
+maxTurns: 30
 ---
 
 # DealMaker Subagent (`Quota Quinn` — Quinn ↔ Quincy)

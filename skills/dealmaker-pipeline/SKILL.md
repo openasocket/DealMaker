@@ -1,14 +1,6 @@
 ---
 name: dealmaker-pipeline
-description: >
-  Branch 5 of DealMaker (Quota Quinn): Run a brutally honest Pipeline-Truth
-  audit across .dealmaker.json deals, verify buyer-confirmed exit criteria for
-  every stage, expose happy-ears probability inflation and missing
-  RedLine/MeasureUp checks, inspect .ai-audit/ VIBES provenance strictly
-  read-only for shipped release proof, emit [DEALMAKER-DEAL] briefs and
-  [CREW-SYNC] onboarding handoffs to UserChamp on closed_won. Use for
-  /dealmaker-pipeline, "audit pipeline", "review deals", "pipeline truth", or
-  "prepare closed-won handoff".
+description: "Audit .dealmaker.json pipeline truth, verify stage exit criteria and peer parity, and prep closed_won handoffs to UserChamp."
 argument-hint: "[all|<DEAL-ID>|audit|handoff <DEAL-ID>]"
 disable-model-invocation: true
 ---

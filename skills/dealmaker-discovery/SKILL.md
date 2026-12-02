@@ -1,13 +1,6 @@
 ---
 name: dealmaker-discovery
-description: >
-  Branch 3 of DealMaker (Quota Quinn): Prepare structured discovery call briefs,
-  MEDDPICC pain-quantification and buyer-process question trees, maintain the
-  shipped-truth objectionPlaybook in .dealmaker.json, and route genuine unmet
-  buyer feature demands as strictly censored < 4096-byte LF-only proposals to
-  .rainmaker-inbox.jsonl without ever promising unbuilt roadmap features. Use
-  for /dealmaker-discovery, "prep discovery call", "handle objection", "update
-  objection playbook", or "log prospect feature gap".
+description: "Prep MEDDPICC discovery briefs, maintain shipped-truth objection playbooks, and route buyer gaps to .rainmaker-inbox.jsonl."
 argument-hint: "[account-slug|prep|objection|gap]"
 disable-model-invocation: true
 ---

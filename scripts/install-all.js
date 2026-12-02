@@ -43,6 +43,7 @@ const {
 const PLUGIN_ID = 'dealmaker';
 const REPO_SLUG = 'openasocket/DealMaker';
 const REPO_URL = 'https://github.com/openasocket/DealMaker';
+const REPO_GIT_URL = `${REPO_URL}.git`;
 const MAX_PRESENCE_LINE_BYTES = 4096;
 
 let atomicNonce = 0;
@@ -842,38 +843,168 @@ function prunePrefixedEntries(parentDir, prefix, exactKeep = null, dryRun = fals
   return pruned;
 }
 
-function updateGrokRegistryFile(registryPath, installDir, version, dryRun = false) {
-  const prunedKeys = [];
-  const data = readJsonSafe(registryPath, {});
-  const container =
-    data && typeof data.plugins === 'object' && !Array.isArray(data.plugins)
-      ? data.plugins
-      : null;
+function readRepoCommitSha(repoRoot, env = process.env) {
+  try {
+    if (!fs.existsSync(path.join(repoRoot, '.git'))) return '';
+    const gitBin = findBinaryOnPath('git', env);
+    if (!gitBin) return '';
+    const res = runSafeSpawn(gitBin, ['-C', repoRoot, 'rev-parse', '--short', 'HEAD'], { env });
+    if (res.status === 0) {
+      const sha = String(res.stdout || '').trim();
+      if (/^[0-9a-fA-F]{7,64}$/.test(sha)) return sha;
+    }
+  } catch {
+    // Fallback to HEAD
+  }
+  return '';
+}
 
-  const targetMap = container || (data && typeof data === 'object' && !Array.isArray(data) ? data : {});
-  for (const key of Object.keys(targetMap)) {
-    if (key !== PLUGIN_ID && /^dealmaker-/i.test(key)) {
-      delete targetMap[key];
+function mergeCodexConfigToml(tomlText = '', pluginId = PLUGIN_ID, repoGitUrl = REPO_GIT_URL) {
+  const targetId = String(pluginId || '').trim();
+  if (!SAFE_PERSONA_ID_RE.test(targetId)) {
+    throw new Error(`Invalid Codex pluginId "${pluginId}": must match ${SAFE_PERSONA_ID_RE}`);
+  }
+  const normalized = String(tomlText == null ? '' : tomlText).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const lines = normalized === '' ? [] : normalized.split('\n');
+  if (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+
+  const mpHeader = `marketplaces.${targetId}`;
+  const pluginHeader = `plugins."${targetId}@${targetId}"`;
+  const outLines = [];
+
+  let currentSection = '';
+  let sawMarketplace = false;
+  let sawPlugin = false;
+  let wroteMpFields = false;
+  let sawPluginEnabled = false;
+
+  const flushMarketplaceIfNeeded = () => {
+    if (currentSection === mpHeader && !wroteMpFields) {
+      outLines.push('source_type = "git"');
+      outLines.push(`source = "${repoGitUrl}"`);
+      wroteMpFields = true;
+    }
+  };
+
+  const flushPluginIfNeeded = () => {
+    if (currentSection === pluginHeader && !sawPluginEnabled) {
+      outLines.push('enabled = true');
+      sawPluginEnabled = true;
+    }
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const rawLine = lines[i];
+    const code = stripTomlCommentOutsideQuotes(rawLine).trim();
+    const sectionMatch = code.match(/^\[([^\]]+)\]$/);
+    if (sectionMatch) {
+      flushMarketplaceIfNeeded();
+      flushPluginIfNeeded();
+      currentSection = sectionMatch[1].trim();
+      if (currentSection === mpHeader) {
+        sawMarketplace = true;
+        wroteMpFields = false;
+      } else if (currentSection === pluginHeader) {
+        sawPlugin = true;
+        sawPluginEnabled = false;
+      }
+      outLines.push(rawLine);
+      continue;
+    }
+
+    if (currentSection === mpHeader) {
+      if (/^(?:source_type|source|path)\s*=/.test(code)) {
+        if (!wroteMpFields) {
+          outLines.push('source_type = "git"');
+          outLines.push(`source = "${repoGitUrl}"`);
+          wroteMpFields = true;
+        }
+        continue;
+      }
+    }
+
+    if (currentSection === pluginHeader) {
+      if (/^enabled\s*=/.test(code)) {
+        if (!sawPluginEnabled) {
+          outLines.push('enabled = true');
+          sawPluginEnabled = true;
+        }
+        continue;
+      }
+    }
+
+    outLines.push(rawLine);
+  }
+
+  flushMarketplaceIfNeeded();
+  flushPluginIfNeeded();
+
+  if (!sawMarketplace) {
+    if (outLines.length > 0 && outLines[outLines.length - 1].trim() !== '') {
+      outLines.push('');
+    }
+    outLines.push(`[${mpHeader}]`);
+    outLines.push('source_type = "git"');
+    outLines.push(`source = "${repoGitUrl}"`);
+  }
+
+  if (!sawPlugin) {
+    if (outLines.length > 0 && outLines[outLines.length - 1].trim() !== '') {
+      outLines.push('');
+    }
+    outLines.push(`[${pluginHeader}]`);
+    outLines.push('enabled = true');
+  }
+
+  return `${outLines.join('\n')}\n`;
+}
+
+function updateGrokRegistryFile(registryPath, installDir, version, dryRun = false, commitSha = '') {
+  const prunedKeys = [];
+  const canonicalKey = `${PLUGIN_ID}-local`;
+  const raw = readJsonSafe(registryPath, {});
+  const rawObj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+
+  // Strip stray top-level dealmaker / dealmaker-* keys outside reg.repos
+  for (const key of Object.keys(rawObj)) {
+    if (key !== 'version' && key !== 'repos' && (key === PLUGIN_ID || /^dealmaker-/i.test(key))) {
       prunedKeys.push(key);
     }
   }
 
-  const entry = {
-    name: PLUGIN_ID,
-    version,
-    source: REPO_SLUG,
+  const repos =
+    rawObj.repos && typeof rawObj.repos === 'object' && !Array.isArray(rawObj.repos)
+      ? { ...rawObj.repos }
+      : {};
+
+  for (const key of Object.keys(repos)) {
+    if (key !== canonicalKey && (key === PLUGIN_ID || /^dealmaker-/i.test(key))) {
+      delete repos[key];
+      prunedKeys.push(key);
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const existing = repos[canonicalKey];
+  repos[canonicalKey] = {
+    kind: {
+      type: 'Git',
+      url: REPO_URL,
+      commit: commitSha || (existing && existing.kind && existing.kind.commit) || 'HEAD',
+    },
+    installed_at: (existing && existing.installed_at) || nowIso,
+    updated_at: nowIso,
     path: installDir,
-    trusted: true,
-    updatedAt: new Date().toISOString(),
+    plugins: { [PLUGIN_ID]: {} },
   };
 
-  if (container) {
-    container[PLUGIN_ID] = entry;
-    writeJsonAtomic(registryPath, data, dryRun);
-  } else {
-    targetMap[PLUGIN_ID] = entry;
-    writeJsonAtomic(registryPath, targetMap, dryRun);
-  }
+  const next = {
+    version: typeof rawObj.version === 'number' ? rawObj.version : 1,
+    repos,
+  };
+  writeJsonAtomic(registryPath, next, dryRun);
 
   return prunedKeys;
 }
@@ -984,6 +1115,16 @@ function syncCodexHarness({ repoRoot, version, home, env, dryRun }) {
     actions.push(`sync marketplace -> ${marketplaceDir}`);
   }
 
+  const configTomlPath = path.join(codexRoot, 'config.toml');
+  const existingCodexToml = fs.existsSync(configTomlPath)
+    ? fs.readFileSync(configTomlPath, 'utf8')
+    : '';
+  const mergedCodexToml = mergeCodexConfigToml(existingCodexToml, PLUGIN_ID, REPO_GIT_URL);
+  if (mergedCodexToml !== existingCodexToml) {
+    writeTextAtomic(configTomlPath, mergedCodexToml, dryRun);
+    actions.push(`merge [marketplaces.${PLUGIN_ID}] (source_type = "git") in config.toml`);
+  }
+
   const prunedVersions = pruneSupersededVersions(cacheParentDir, version, dryRun);
   const prunedTempCache = prunePrefixedEntries(cacheRoot, 'plugin-install-', null, dryRun);
   const prunedTempPlugins = prunePrefixedEntries(path.join(codexRoot, 'plugins'), 'plugin-install-', null, dryRun);
@@ -1009,10 +1150,10 @@ function syncGrokHarness({ repoRoot, version, home, env, dryRun }) {
   const binaryPath = findBinaryOnPath('grok', env);
   const detected = Boolean(binaryPath) || fs.existsSync(grokRoot);
 
+  const canonicalFolder = `${PLUGIN_ID}-local`;
   const installedRoot = path.join(grokRoot, 'installed-plugins');
-  const installDir = path.join(installedRoot, PLUGIN_ID);
+  const installDir = path.join(installedRoot, canonicalFolder);
   const configTomlPath = path.join(grokRoot, 'config.toml');
-  const rootRegistryPath = path.join(grokRoot, 'registry.json');
   const installedRegistryPath = path.join(installedRoot, 'registry.json');
 
   if (!detected) {
@@ -1032,7 +1173,14 @@ function syncGrokHarness({ repoRoot, version, home, env, dryRun }) {
   syncBundleToDir(repoRoot, installDir, dryRun);
   actions.push(`sync installed plugin -> ${installDir}`);
 
-  const prunedDirs = prunePrefixedEntries(installedRoot, `${PLUGIN_ID}-`, PLUGIN_ID, dryRun);
+  const prunedDirs = prunePrefixedEntries(installedRoot, `${PLUGIN_ID}-`, canonicalFolder, dryRun);
+  const legacyPlainDir = path.join(installedRoot, PLUGIN_ID);
+  if (fs.existsSync(legacyPlainDir)) {
+    if (!dryRun) {
+      fs.rmSync(legacyPlainDir, { recursive: true, force: true });
+    }
+    prunedDirs.push(legacyPlainDir);
+  }
   const prunedKeys = [];
 
   const existingToml = fs.existsSync(configTomlPath)
@@ -1042,17 +1190,14 @@ function syncGrokHarness({ repoRoot, version, home, env, dryRun }) {
   writeTextAtomic(configTomlPath, mergedToml, dryRun);
   actions.push('merge [plugins].enabled in config.toml');
 
-  const regKeys1 = updateGrokRegistryFile(installedRegistryPath, installDir, version, dryRun);
-  prunedKeys.push(...regKeys1);
-  if (fs.existsSync(rootRegistryPath)) {
-    const regKeys2 = updateGrokRegistryFile(rootRegistryPath, installDir, version, dryRun);
-    prunedKeys.push(...regKeys2);
-  }
-  actions.push('update registry.json');
+  const commitSha = readRepoCommitSha(repoRoot, env);
+  const regKeys = updateGrokRegistryFile(installedRegistryPath, installDir, version, dryRun, commitSha);
+  prunedKeys.push(...regKeys);
+  actions.push(`update installed-plugins/registry.json (repos["${canonicalFolder}"])`);
 
   const pruned = [...prunedDirs, ...prunedKeys.map((k) => `registry:${k}`)];
   if (pruned.length > 0) {
-    actions.push(`prune ${pruned.length} duplicate dealmaker-* dir/key(s)`);
+    actions.push(`prune ${pruned.length} duplicate dealmaker dir/key(s)`);
   }
 
   return {
@@ -1558,7 +1703,9 @@ module.exports = {
   resolveCmdShim,
   buildSafeSpawnSpec,
   runSafeSpawn,
+  mergeCodexConfigToml,
   mergeGrokEnabledPluginsToml,
+  updateGrokRegistryFile,
   pruneSupersededVersions,
   resolveCrewConfigDir,
   loadAndValidatePersonaManifest,

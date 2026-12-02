@@ -1,14 +1,6 @@
 ---
 name: dealmaker-icp
-description: >
-  Branch 1 of DealMaker (Quota Quinn): Define Ideal Customer Profile (ICP)
-  criteria (targetSegments, buyerRoles, requiredPainTriggers, disqualifiers),
-  run deterministic 0-100 ICP qualification scoring via .dealmaker.json, enforce
-  early disqualification discipline, emit [CREW-PUSHBACK] when pressured to
-  chase unqualified logos, and log rejected segment anti-patterns to unified
-  $CREW_CONFIG_DIR dead-ends memory. Use for /dealmaker-icp, "define ICP",
-  "qualify this account", "score this prospect", or "should we pursue this
-  logo".
+description: "Define ICP criteria, run 0-100 account qualification scoring, enforce early disqualification, and log dead-end segments."
 argument-hint: "[account-slug or segment|define|score|disqualify]"
 disable-model-invocation: true
 ---

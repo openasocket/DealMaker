@@ -1,16 +1,6 @@
 ---
 name: dealmaker-memory
-description: >
-  Branch 6 of DealMaker (Quota Quinn): Interactive Human Memory Inspector
-  (inspect, pin, edit, forget, reset) over unified $CREW_CONFIG_DIR
-  (~/.config/crew) 3-Tier Memory covering Tier 1 agent buckets
-  (preferences.jsonl, insights.jsonl, learned-skills/<slug>.md,
-  dead-ends.jsonl), Tier 2 team/enclave shared memory, Tier 3 GRPO passive
-  scoring (grpo-signals.jsonl), Hard Compliance Compartment Wall
-  (enclaves/<enclave-id>/ for cmmc/finsec/hipaa), unified < 4096-byte LF-only
-  envelopes, and Memory Write Authority Anti-Memory-Poisoning Gate. Use for
-  /dealmaker-memory, "inspect memory", "pin memory", "edit memory", "forget
-  memory", or "reset memory".
+description: "Inspect, pin, edit, forget, or reset DealMaker 3-tier memory in $CREW_CONFIG_DIR with enclave isolation and write authority."
 argument-hint: "[inspect|pin <id>|unpin <id>|edit <id> <summary>|forget <id>|reset [bucket|all]]"
 disable-model-invocation: true
 ---

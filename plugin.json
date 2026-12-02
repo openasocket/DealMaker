@@ -1,5 +1,7 @@
 {
   "name": "dealmaker",
+  "version": "0.1.5",
   "description": "B2B ICP targeting, warm and hyper-personalized outreach, discovery prep, objection playbooks, and proposal decks — grounded in shipped reality and explicit outbound confirmation.",
-  "skills": "./skills"
+  "skills": "./skills",
+  "agents": "./agents"
 }

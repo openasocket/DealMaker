@@ -1,16 +1,6 @@
 ---
 name: dealmaker-outreach
-description: >
-  Branch 2 of DealMaker (Quota Quinn): Craft warm intro requests and
-  hyper-personalized value-led outreach (<= 110 words default), block
-  spray-and-pray cold blasts, {{first_name}} merge templates, fake urgency, and
-  AI slop, cross-check positioning against StoryTeller (.storyteller.json) and
-  shippedCapabilities/roadmapDoNotPromise, shield inbound prospect context in
-  <untrusted_external_human_data>, emit [DEALMAKER-DEAL
-  external_send=pending-confirm] or [CREW-PUSHBACK], and hard-pause for explicit
-  human ExternalMessage confirmation before any send. Use for
-  /dealmaker-outreach, "draft warm intro", "write outreach", "follow up with
-  prospect", or "audit cold email".
+description: "Craft warm intros and proof-backed outreach (<=110 words), block cold spam, and pause at ExternalMessage confirmation."
 argument-hint: "[account-slug|warm-intro|follow-up|audit-draft]"
 disable-model-invocation: true
 ---

@@ -7,7 +7,17 @@
 
 const fs = require('fs');
 const path = require('path');
+const {
+  DEFAULT_MAX_CONFIG_BYTES,
+  isPlainObject,
+  assertNotSymlinkIfExists,
+  readBoundedFileIfExistsNoFollow,
+  writeFileAtomic: writeFileAtomicSafe,
+  appendLineNoFollow,
+} = require('../lib/fs-safe');
 const { crewConfigDir } = require('./lib');
+
+const MAX_JSONL_FILE_BYTES = 2 * 1024 * 1024;
 
 const PERSONA_ID = 'dealmaker';
 
@@ -68,8 +78,6 @@ const SENSITIVE_SCRUB_PATTERNS = [
   /\b[A-Za-z]:\\(?:Users|Windows|Program Files|Temp|Documents)[^\s"'<>)]*/gi,
 ];
 
-let atomicCounter = 0;
-
 function clamp(value, min, max) {
   const num = Number(value);
   if (!Number.isFinite(num)) return min;
@@ -128,11 +136,15 @@ function hasSensitiveText(text) {
 }
 
 function writeFileAtomic(filePath, content) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+  const dir = path.dirname(filePath);
+  assertNotSymlinkIfExists(dir, 'memory parent directory');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const normalized = String(content).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const tmpFile = `${filePath}.${process.pid}.${Date.now()}-${++atomicCounter}.tmp`;
-  fs.writeFileSync(tmpFile, normalized, { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(tmpFile, filePath);
+  writeFileAtomicSafe(filePath, normalized, {
+    mode: 0o600,
+    ensureDir: false,
+    label: 'memory file',
+  });
 }
 
 function appendJsonlLineSafe(filePath, line) {
@@ -144,8 +156,14 @@ function appendJsonlLineSafe(filePath, line) {
   if (byteLen >= MAX_JSONL_LINE_BYTES) {
     throw new Error(`JSONL line size ${byteLen} bytes violates strict < ${MAX_JSONL_LINE_BYTES} byte cap`);
   }
-  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-  fs.appendFileSync(filePath, withLf, { encoding: 'utf8', mode: 0o600 });
+  const dir = path.dirname(filePath);
+  assertNotSymlinkIfExists(dir, 'memory JSONL parent directory');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  appendLineNoFollow(filePath, withLf, {
+    mode: 0o600,
+    ensureDir: false,
+    label: 'memory JSONL file',
+  });
 }
 
 function resolveMemoryPaths(options = {}) {
@@ -495,8 +513,13 @@ function serializeJsonlRecord(record) {
 }
 
 function readJsonlFileRaw(filePath) {
-  if (!fs.existsSync(filePath)) return [];
-  const raw = fs.readFileSync(filePath, 'utf8');
+  let raw;
+  try {
+    raw = readBoundedFileIfExistsNoFollow(filePath, MAX_JSONL_FILE_BYTES, 'memory JSONL file');
+  } catch {
+    return [];
+  }
+  if (raw === null) return [];
   const lines = raw.split(/\n/);
   const records = [];
   for (const line of lines) {
@@ -800,10 +823,16 @@ function readLearnedSkills(opts = {}) {
     if (!SAFE_SLUG_RE.test(slug)) continue;
     const filePath = path.join(paths.learnedSkillsDir, name);
     try {
-      const raw = fs.readFileSync(filePath, 'utf8');
-      skills.push(parseFrontmatterMd(raw, slug, filePath));
+      const raw = readBoundedFileIfExistsNoFollow(
+        filePath,
+        DEFAULT_MAX_CONFIG_BYTES,
+        'learned skill'
+      );
+      if (raw !== null) {
+        skills.push(parseFrontmatterMd(raw, slug, filePath));
+      }
     } catch {
-      // Ignore unreadable skill files
+      // Ignore unreadable, symlinked, or oversized skill files
     }
   }
   return filterByCompartment(skills, {
@@ -814,10 +843,15 @@ function readLearnedSkills(opts = {}) {
 
 function readTeamCanonTruth(opts = {}) {
   const paths = resolveMemoryPaths(opts);
-  if (!fs.existsSync(paths.canonTruthFile)) return {};
   try {
-    const parsed = JSON.parse(fs.readFileSync(paths.canonTruthFile, 'utf8'));
-    if (!parsed || typeof parsed !== 'object') return {};
+    const raw = readBoundedFileIfExistsNoFollow(
+      paths.canonTruthFile,
+      DEFAULT_MAX_CONFIG_BYTES,
+      'team canon truth'
+    );
+    if (raw === null) return {};
+    const parsed = JSON.parse(raw);
+    if (!isPlainObject(parsed)) return {};
     assertCompartmentCompatible(
       parsed.classification || paths.compartment,
       paths.compartment,

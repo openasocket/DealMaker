@@ -14,6 +14,8 @@ const guard = require('../hooks/guard');
 const promptHook = require('../hooks/prompt');
 const sessionStart = require('../hooks/session-start');
 const subagentStart = require('../hooks/subagent-start');
+const tooling = require('../hooks/tooling');
+const activation = require('../hooks/activation');
 const installer = require('../scripts/install-all');
 
 const EXPECTED_CREW_PIPELINE_ORDER = [
@@ -1019,7 +1021,7 @@ describe('DealMaker Hooks, Ensemble, Ledger, Handoffs, Guard, Prompt & Installer
     });
   });
 
-  describe('Hermetic 8-Harness Installer Security & Pruning (scripts/install-all.js)', () => {
+  describe('Hermetic 9-Harness Installer Security & Pruning (scripts/install-all.js)', () => {
     it('scrubs dangerous env vars, resolves valid .cmd shims safely, and rejects traversal/metacharacters/unresolvable shims', () => {
       const scrubbed = installer.scrubChildEnv({
         PATH: '/usr/bin',
@@ -1083,7 +1085,7 @@ describe('DealMaker Hooks, Ensemble, Ledger, Handoffs, Guard, Prompt & Installer
       assert.throws(() => installer.buildSafeSpawnSpec('/usr/bin/git', ['status\nrm']), /control characters/);
     });
 
-    it('merges Grok config.toml with multi-line arrays, TOML comments, duplicate keys, and ^[a-z0-9-]+$ validation', () => {
+    it('merges Grok config.toml with multi-line arrays, TOML comments, duplicate keys, benign third-party preservation, and safe pluginId validation', () => {
       const messyToml = [
         '[model]',
         'default = "grok-code" # keep this comment',
@@ -1093,7 +1095,7 @@ describe('DealMaker Hooks, Ensemble, Ledger, Handoffs, Guard, Prompt & Installer
         'enabled = [ # comment with ] bracket inside comment',
         '  "rainmaker", # product manager',
         '  "../evil-traversal",',
-        '  "bad_underscore",',
+        '  "acme_plugin",',
         '  "neckbeard",',
         ']',
         'enabled = ["hipster", "rainmaker", "evil\\"inject"]',
@@ -1105,9 +1107,12 @@ describe('DealMaker Hooks, Ensemble, Ledger, Handoffs, Guard, Prompt & Installer
       assert.match(merged, /trust = true/);
       const enabledLines = merged.split('\n').filter((l) => /^enabled\s*=/.test(l.trim()));
       assert.equal(enabledLines.length, 1, 'Duplicate enabled keys must collapse into one normalized line');
-      assert.equal(enabledLines[0], 'enabled = ["rainmaker", "neckbeard", "hipster", "dealmaker"]');
+      assert.equal(
+        enabledLines[0],
+        'enabled = ["rainmaker", "acme_plugin", "neckbeard", "hipster", "dealmaker"]'
+      );
       assert.equal(merged.includes('evil'), false);
-      assert.equal(merged.includes('bad_underscore'), false);
+      assert.equal(merged.includes('acme_plugin'), true);
 
       // Invalid pluginId throws deterministically
       assert.throws(() => installer.mergeGrokEnabledPluginsToml(messyToml, '../evil'), /Invalid Grok pluginId/);
@@ -1218,6 +1223,134 @@ describe('DealMaker Hooks, Ensemble, Ledger, Handoffs, Guard, Prompt & Installer
       assert.ok(fs.existsSync(path.join(sb.homeDir, '.pi', 'agent', 'extensions', 'dealmaker', 'pi-extension', 'index.js')));
       assert.ok(fs.existsSync(path.join(sb.homeDir, '.config', 'opencode', 'plugins', 'dealmaker.mjs')));
     });
+
+    it('supports --harness / --harnesses selective targeting, leaves unselected harnesses untouched, rejects invalid values, and strips installerTargets from registry descriptor', () => {
+      const installScript = path.resolve(__dirname, '..', 'scripts', 'install-all.js');
+
+      // 1. CLI parser supports csv, =, --harnesses alias, and repeatable flags
+      assert.deepEqual(installer.parseCliArgs(['--harness', 'claude']).harnesses, ['claude']);
+      assert.deepEqual(installer.parseCliArgs(['--harness=claude,codex']).harnesses, ['claude', 'codex']);
+      assert.deepEqual(installer.parseCliArgs(['--harnesses', 'copilot,pi']).harnesses, ['copilot', 'pi']);
+      assert.deepEqual(
+        installer.parseCliArgs(['--harnesses=grok,opencode', '--harness', 'cursor,grok']).harnesses,
+        ['grok', 'opencode', 'cursor']
+      );
+      assert.equal(installer.parseCliArgs(['--dry-run']).harnesses, null);
+
+      // 2. Fail closed (exit 1) on unknown or empty values
+      for (const badArgs of [
+        ['--harness', 'bogus'],
+        ['--harness=bogus'],
+        ['--harnesses', 'claude,bogus'],
+        ['--harness='],
+        ['--harnesses='],
+        ['--harness'],
+        ['--harness', '--dry-run'],
+        ['--harness', ''],
+        ['--harness', ','],
+      ]) {
+        const badRes = spawnSync(process.execPath, [installScript, ...badArgs], {
+          cwd: path.resolve(__dirname, '..'),
+          env: { ...process.env, ...sb.env },
+          encoding: 'utf8',
+          shell: false,
+        });
+        assert.equal(
+          badRes.status,
+          1,
+          `Expected exit 1 for ${JSON.stringify(badArgs)}, got ${badRes.status}`
+        );
+        assert.match(badRes.stderr, /Error:/);
+      }
+
+      // 3. Isolated HOME with all 9 harness roots detected on disk: --harness claude MUST touch ONLY claude
+      const isoHome = path.join(sb.base, 'selective-home');
+      const isoCrewDir = path.join(sb.base, 'selective-crew');
+      fs.mkdirSync(path.join(isoHome, '.claude'), { recursive: true });
+      fs.mkdirSync(path.join(isoHome, '.codex'), { recursive: true });
+      fs.writeFileSync(path.join(isoHome, '.codex', 'config.toml'), '# untouched codex\n');
+      fs.mkdirSync(path.join(isoHome, '.grok'), { recursive: true });
+      fs.writeFileSync(path.join(isoHome, '.grok', 'config.toml'), '# untouched grok\n');
+      fs.mkdirSync(path.join(isoHome, '.gemini', 'config', 'plugins'), { recursive: true });
+      fs.mkdirSync(path.join(isoHome, '.gemini', 'extensions'), { recursive: true });
+      fs.mkdirSync(path.join(isoHome, '.copilot'), { recursive: true });
+      fs.mkdirSync(path.join(isoHome, '.pi'), { recursive: true });
+      fs.mkdirSync(path.join(isoHome, '.config', 'opencode'), { recursive: true });
+      fs.mkdirSync(path.join(isoHome, '.cursor'), { recursive: true });
+      fs.writeFileSync(path.join(isoHome, '.cursor', 'hooks.json'), '{"version":1,"hooks":{}}\n');
+
+      const isoEnv = {
+        ...sb.env,
+        HOME: isoHome,
+        USERPROFILE: isoHome,
+        XDG_CONFIG_HOME: path.join(isoHome, '.config'),
+        CREW_CONFIG_DIR: isoCrewDir,
+        PATH: '',
+      };
+      delete isoEnv.CLAUDE_CONFIG_DIR;
+      delete isoEnv.CODEX_HOME;
+      delete isoEnv.CURSOR_CONFIG_DIR;
+
+      const cliRes = spawnSync(
+        process.execPath,
+        [installScript, '--harness', 'claude', '--no-pull', '--json'],
+        {
+          cwd: path.resolve(__dirname, '..'),
+          env: isoEnv,
+          encoding: 'utf8',
+          shell: false,
+        }
+      );
+      assert.equal(cliRes.status, 0, `Expected exit 0, got ${cliRes.status}: ${cliRes.stderr}`);
+      assert.equal(cliRes.stderr, '');
+      const parsed = JSON.parse(cliRes.stdout);
+      assert.deepEqual(parsed.selectedHarnesses, ['claude']);
+      assert.equal(parsed.summary.syncedCount, 1);
+
+      const claudeEntry = parsed.harnesses.find((h) => h.id === 'claude');
+      assert.equal(claudeEntry.status, 'synced');
+      assert.equal(claudeEntry.name, 'Claude Code');
+
+      for (const h of parsed.harnesses) {
+        assert.ok(h.name && !String(h.name).includes('undefined'), `Missing label for harness ${h.id}`);
+        if (h.id !== 'claude') {
+          assert.equal(h.status, 'skipped', `Unselected harness ${h.id} must be skipped`);
+          assert.equal(h.selected, false);
+        }
+      }
+
+      // Claude was synced
+      assert.ok(
+        fs.existsSync(path.join(isoHome, '.claude', 'plugins', 'marketplaces', 'dealmaker', 'AGENTS.md'))
+      );
+      assert.ok(fs.existsSync(path.join(isoHome, '.claude', 'settings.json')));
+
+      // All unselected harness dirs remained completely untouched
+      assert.equal(fs.readFileSync(path.join(isoHome, '.codex', 'config.toml'), 'utf8'), '# untouched codex\n');
+      assert.equal(fs.existsSync(path.join(isoHome, '.codex', 'plugins')), false);
+      assert.equal(fs.readFileSync(path.join(isoHome, '.grok', 'config.toml'), 'utf8'), '# untouched grok\n');
+      assert.equal(fs.existsSync(path.join(isoHome, '.grok', 'installed-plugins')), false);
+      assert.equal(fs.existsSync(path.join(isoHome, '.gemini', 'config', 'plugins', 'dealmaker')), false);
+      assert.equal(fs.existsSync(path.join(isoHome, '.gemini', 'GEMINI.md')), false);
+      assert.equal(fs.existsSync(path.join(isoHome, '.gemini', 'extensions', 'dealmaker')), false);
+      assert.equal(fs.existsSync(path.join(isoHome, '.copilot', 'plugins')), false);
+      assert.equal(fs.existsSync(path.join(isoHome, '.pi', 'agent')), false);
+      assert.equal(fs.existsSync(path.join(isoHome, '.config', 'opencode', 'plugins')), false);
+      assert.equal(fs.existsSync(path.join(isoHome, '.cursor', 'plugins')), false);
+      assert.equal(fs.readFileSync(path.join(isoHome, '.cursor', 'hooks.json'), 'utf8'), '{"version":1,"hooks":{}}\n');
+
+      // Registry drop-in descriptor exists and strips installerTargets
+      const dropInPath = path.join(isoCrewDir, 'registry', 'personas', 'dealmaker.json');
+      assert.ok(fs.existsSync(dropInPath));
+      const dropIn = JSON.parse(fs.readFileSync(dropInPath, 'utf8'));
+      assert.equal(Object.prototype.hasOwnProperty.call(dropIn, 'installerTargets'), false);
+      assert.equal(dropIn.id, 'dealmaker');
+
+      // Human text formatting never prints "undefined (cursor)"
+      const formatted = installer.formatSyncReport(parsed);
+      assert.equal(formatted.includes('undefined (cursor)'), false);
+      assert.ok(formatted.includes('Cursor (cursor): skipped'));
+    });
   });
 
   describe('§4.5 Dynamic Self-Describing Persona Manifest, Presence Registry & Anti-Hijack Security', () => {
@@ -1254,6 +1387,12 @@ describe('DealMaker Hooks, Ensemble, Ledger, Handoffs, Guard, Prompt & Installer
       assert.equal(manifest.memoryNamespace, 'memory/agents/dealmaker');
       assert.equal(manifest.enclaveAware, true);
       assert.equal(manifest.installerScript, 'scripts/install-all.js');
+      assert.deepEqual(manifest.installerTargets, {
+        schemaVersion: 1,
+        flag: '--harness',
+        format: 'csv',
+        harnesses: ['claude', 'codex', 'copilot', 'grok', 'antigravity', 'gemini', 'pi', 'opencode', 'cursor'],
+      });
     });
 
     it('(b) scripts/install-all.js atomically writes $CREW_CONFIG_DIR/registry/personas/dealmaker.json + presence.jsonl and writes nothing on --dry-run', () => {
@@ -1311,7 +1450,15 @@ describe('DealMaker Hooks, Ensemble, Ledger, Handoffs, Guard, Prompt & Installer
       const repoManifest = JSON.parse(
         fs.readFileSync(path.resolve(__dirname, '..', 'crew-persona.json'), 'utf8')
       );
-      assert.deepEqual(writtenDescriptor, repoManifest);
+      assert.equal(
+        Object.prototype.hasOwnProperty.call(writtenDescriptor, 'installerTargets'),
+        false,
+        'drop-in registry descriptor MUST strip installerTargets for Rust serde(deny_unknown_fields) compatibility'
+      );
+      assert.ok(repoManifest.installerTargets, 'repo crew-persona.json must retain installerTargets');
+      const expectedDescriptor = { ...repoManifest };
+      delete expectedDescriptor.installerTargets;
+      assert.deepEqual(writtenDescriptor, expectedDescriptor);
 
       const presenceRaw = fs.readFileSync(presencePath, 'utf8');
       assert.equal(presenceRaw.includes('\r'), false, 'presence.jsonl must be LF-only');
@@ -1550,6 +1697,216 @@ describe('DealMaker Hooks, Ensemble, Ledger, Handoffs, Guard, Prompt & Installer
       assert.ok(reg.rejected.some((r) => r.file === 'huge-pack.json' && /oversized/.test(r.reason)));
       assert.ok(reg.rejected.some((r) => r.file === 'broken.json' && r.reason === 'invalid-json'));
       assert.ok(reg.rejected.some((r) => r.file === 'leaky-pack.json' && /sensitive-content/.test(r.reason)));
+    });
+  });
+
+  describe('Hardened Tooling PATH/PATHEXT & Activation State Security', () => {
+    it('hooks/tooling.js enforces POSIX X_OK and restricts Windows PATHEXT to safe allowlist without extensionless precedence', () => {
+      const binDir = path.join(sb.base, 'tooling-bin');
+      fs.mkdirSync(binDir, { recursive: true });
+
+      // 1. POSIX: non-executable 0o644 file is rejected; executable 0o755 file is accepted
+      if (process.platform !== 'win32') {
+        const nonExec = path.join(binDir, 'noexec-bin');
+        fs.writeFileSync(nonExec, '#!/bin/sh\necho hi\n', { mode: 0o644 });
+        assert.equal(
+          tooling.findBinaryOnPath('noexec-bin', { PATH: binDir }, 'linux'),
+          null,
+          'POSIX non-executable 0o644 file must be rejected'
+        );
+
+        const execFile = path.join(binDir, 'exec-bin');
+        fs.writeFileSync(execFile, '#!/bin/sh\necho hi\n', { mode: 0o755 });
+        assert.equal(
+          tooling.findBinaryOnPath('exec-bin', { PATH: binDir }, 'linux'),
+          execFile
+        );
+      }
+
+      // 2. Simulated win32: rejects .PS1/.VBS in PATHEXT and explicit .ps1 binary names
+      const winUnsafeDir = path.join(sb.base, 'win-unsafe-bin');
+      fs.mkdirSync(winUnsafeDir, { recursive: true });
+      fs.writeFileSync(path.join(winUnsafeDir, 'st.ps1'), 'Write-Output "nope"\n', 'utf8');
+      fs.writeFileSync(path.join(winUnsafeDir, 'st.vbs'), 'WScript.Echo "nope"\n', 'utf8');
+      assert.equal(
+        tooling.findBinaryOnPath(
+          'st',
+          { Path: winUnsafeDir, PATHEXT: '.PS1;.VBS;.JS;.WSF' },
+          'win32'
+        ),
+        null,
+        'win32 must reject .PS1/.VBS/.JS/.WSF from PATHEXT'
+      );
+      assert.equal(
+        tooling.findBinaryOnPath('st.ps1', { Path: winUnsafeDir, PATHEXT: '.EXE;.CMD' }, 'win32'),
+        null,
+        'win32 must reject explicit non-allowlisted .ps1 extension'
+      );
+
+      // 3. Simulated win32: prefers .EXE > .CMD and ignores extensionless file, with case-insensitive Path lookup
+      const winPrefDir = path.join(sb.base, 'win-pref-bin');
+      fs.mkdirSync(winPrefDir, { recursive: true });
+      fs.writeFileSync(path.join(winPrefDir, 'st'), 'extensionless-decoy\n', 'utf8');
+      fs.writeFileSync(path.join(winPrefDir, 'st.CMD'), '@echo cmd\r\n', 'utf8');
+      const foundCmd = tooling.findBinaryOnPath(
+        'st',
+        { PaTh: winPrefDir, PATHEXT: '.PS1;.CMD;.BAT' },
+        'win32'
+      );
+      assert.equal(foundCmd, path.join(winPrefDir, 'st.CMD'));
+
+      fs.writeFileSync(path.join(winPrefDir, 'st.EXE'), 'exe-binary\n', 'utf8');
+      const foundExe = tooling.findBinaryOnPath(
+        'st',
+        { Path: winPrefDir, PATHEXT: '.VBS;.CMD;.EXE' },
+        'win32'
+      );
+      assert.equal(foundExe, path.join(winPrefDir, 'st.EXE'));
+    });
+
+    it('hooks/activation.js uses crypto-backed atomic writes (no Math.random), rejects symlinked state files, and leaves zero .tmp files', () => {
+      const activationSource = fs.readFileSync(
+        path.resolve(__dirname, '..', 'hooks', 'activation.js'),
+        'utf8'
+      );
+      assert.equal(
+        activationSource.includes('Math.random'),
+        false,
+        'hooks/activation.js must not use Math.random() for temp filenames'
+      );
+
+      const sessionStateDir = path.join(sb.base, 'activation-state');
+      fs.mkdirSync(sessionStateDir, { recursive: true });
+      const actEnv = { ...sb.env, CREW_SESSION_STATE_DIR: sessionStateDir };
+
+      // Write valid session state and confirm zero .tmp leftovers
+      const sid = 'hardened-activation-session';
+      activation.writePersonaSessionState('dealmaker', sid, { enabled: true, level: 'full' }, actEnv);
+      const readBack = activation.readPersonaSessionState('dealmaker', sid, actEnv);
+      assert.equal(readBack.enabled, true);
+      assert.equal(readBack.level, 'full');
+
+      const filesAfterWrite = fs.readdirSync(sessionStateDir);
+      assert.equal(
+        filesAfterWrite.some((f) => f.endsWith('.tmp')),
+        false,
+        `Unexpected .tmp leftovers in sessionStateDir: ${JSON.stringify(filesAfterWrite)}`
+      );
+
+      // Symlinked session state file must be rejected fail-closed on read (returns null) and write (outside file untouched)
+      const outsideTarget = path.join(sb.base, 'outside-activation.json');
+      const originalOutside = JSON.stringify({ enabled: true, level: 'paranoid' });
+      fs.writeFileSync(outsideTarget, originalOutside, 'utf8');
+
+      const symlinkSid = 'symlinked-activation-session';
+      activation.writePersonaSessionState('dealmaker', symlinkSid, { enabled: false }, actEnv);
+      const existingFile = fs
+        .readdirSync(sessionStateDir)
+        .find((f) => f.endsWith('.dealmaker.activation.json') && f !== filesAfterWrite[0]);
+      assert.ok(existingFile, 'Expected activation state file to locate hashed filename');
+      const symlinkPath = path.join(sessionStateDir, existingFile);
+      fs.unlinkSync(symlinkPath);
+      fs.symlinkSync(outsideTarget, symlinkPath);
+
+      assert.equal(
+        activation.readPersonaSessionState('dealmaker', symlinkSid, actEnv),
+        null,
+        'Symlinked activation state file must fail closed to null'
+      );
+      activation.writePersonaSessionState('dealmaker', symlinkSid, { enabled: false, level: 'lite' }, actEnv);
+      assert.equal(
+        fs.readFileSync(outsideTarget, 'utf8'),
+        originalOutside,
+        'Atomic write must refuse to overwrite symlink target'
+      );
+    });
+
+    it('hooks/tooling.js persistToolingConfig fails closed on corrupt JSON, non-object JSON, non-object tooling field, and symlinks without clobbering disk', () => {
+      const configPath = tooling.agentConfigPath(sb.homeDir, sb.env);
+      const configDir = path.dirname(configPath);
+      fs.mkdirSync(configDir, { recursive: true });
+
+      const sampleTooling = {
+        sloptimize: 'enabled',
+        graphNavigation: 'disabled',
+        sloptimizePromptPath: null,
+        graphNavigationPromptPath: null,
+      };
+
+      // 1. Corrupt JSON in config.json: persistToolingConfig throws & leaves file untouched; read-only resolveToolingPolicy stays non-fatal
+      const corruptRaw = '{ "defaultLevel": "full", broken';
+      fs.writeFileSync(configPath, corruptRaw, 'utf8');
+      assert.throws(
+        () => tooling.persistToolingConfig({ homeDir: sb.homeDir, env: sb.env, tooling: sampleTooling }),
+        /Invalid JSON in tooling config/
+      );
+      assert.equal(
+        fs.readFileSync(configPath, 'utf8'),
+        corruptRaw,
+        'persistToolingConfig must leave corrupt config.json untouched on disk'
+      );
+      const safePolicy = tooling.resolveToolingPolicy({ homeDir: sb.homeDir, env: sb.env });
+      assert.equal(safePolicy.sloptimize, 'auto');
+      assert.equal(safePolicy.graphNavigation, 'auto');
+
+      // 2. Top-level array [] in config.json: throws & leaves file untouched
+      const arrayRaw = '["unexpected", "array"]\n';
+      fs.writeFileSync(configPath, arrayRaw, 'utf8');
+      assert.throws(
+        () => tooling.persistToolingConfig({ homeDir: sb.homeDir, env: sb.env, tooling: sampleTooling }),
+        /Expected JSON object in tooling config.*got array/
+      );
+      assert.equal(
+        fs.readFileSync(configPath, 'utf8'),
+        arrayRaw,
+        'persistToolingConfig must leave array config.json untouched on disk'
+      );
+
+      // 3. Non-plain-object existing.tooling field (array, string, null): throws & leaves file untouched
+      for (const badTooling of ['[]', '"invalid"', 'null']) {
+        const badFieldRaw = `{"defaultLevel":"paranoid","tooling":${badTooling}}\n`;
+        fs.writeFileSync(configPath, badFieldRaw, 'utf8');
+        assert.throws(
+          () => tooling.persistToolingConfig({ homeDir: sb.homeDir, env: sb.env, tooling: sampleTooling }),
+          /Expected JSON object for tooling in tooling config/
+        );
+        assert.equal(
+          fs.readFileSync(configPath, 'utf8'),
+          badFieldRaw,
+          `persistToolingConfig must leave config.json untouched when tooling is ${badTooling}`
+        );
+      }
+
+      // 4. Symlinked config.json: throws & leaves external target untouched
+      const outsideCfg = path.join(sb.base, 'outside-tooling-config.json');
+      const outsideRaw = JSON.stringify({ sentinel: 'keep-me' }, null, 2);
+      fs.writeFileSync(outsideCfg, outsideRaw, 'utf8');
+      fs.unlinkSync(configPath);
+      fs.symlinkSync(outsideCfg, configPath);
+      assert.throws(
+        () => tooling.persistToolingConfig({ homeDir: sb.homeDir, env: sb.env, tooling: sampleTooling }),
+        /Refusing to read symlink/
+      );
+      assert.equal(
+        fs.readFileSync(outsideCfg, 'utf8'),
+        outsideRaw,
+        'persistToolingConfig must not overwrite symlink target'
+      );
+      fs.unlinkSync(configPath);
+
+      // 5. Valid plain-object config.json merges cleanly without losing sibling or custom tooling fields
+      fs.writeFileSync(
+        configPath,
+        JSON.stringify({ defaultLevel: 'paranoid', tooling: { customKey: 'keep' } }, null, 2),
+        'utf8'
+      );
+      const res = tooling.persistToolingConfig({ homeDir: sb.homeDir, env: sb.env, tooling: sampleTooling });
+      assert.equal(res.status, 'persisted');
+      const updated = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      assert.equal(updated.defaultLevel, 'paranoid');
+      assert.equal(updated.tooling.customKey, 'keep');
+      assert.equal(updated.tooling.sloptimize, 'enabled');
+      assert.equal(updated.tooling.graphNavigation, 'disabled');
     });
   });
 });

@@ -6,6 +6,14 @@
 const fs = require('fs');
 const path = require('path');
 const { createHash } = require('crypto');
+const {
+  DEFAULT_MAX_CONFIG_BYTES,
+  isPlainObject,
+  assertNotSymlinkIfExists,
+  readBoundedFileIfExistsNoFollow,
+  writeFileAtomic,
+  appendLineNoFollow,
+} = require('../lib/fs-safe');
 const { crewConfigDir } = require('./lib');
 const { CREW_STORE_FILES } = require('./ensemble');
 const {
@@ -121,14 +129,16 @@ const STOP_WORDS = new Set([
   'have', 'will', 'been', 'they', 'their', 'about', 'more', 'than', 'very', 'just',
 ]);
 
-let atomicNonce = 0;
-
 function writeAtomic(filePath, content, mode = 0o600) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+  const dir = path.dirname(filePath);
+  assertNotSymlinkIfExists(dir, 'ledger parent directory');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const normalized = String(content).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const tmpFile = `${filePath}.${process.pid}.${Date.now()}-${++atomicNonce}.tmp`;
-  fs.writeFileSync(tmpFile, normalized, { encoding: 'utf8', mode });
-  fs.renameSync(tmpFile, filePath);
+  writeFileAtomic(filePath, normalized, {
+    mode,
+    ensureDir: false,
+    label: 'deal ledger',
+  });
 }
 
 function stripInvisibleChars(input) {
@@ -712,14 +722,15 @@ function readCrewPeerStores(root = process.cwd()) {
   const peers = {};
   for (const [personaId, fileName] of Object.entries(CREW_STORE_FILES)) {
     const fullPath = path.join(resolvedRoot, fileName);
-    if (!fs.existsSync(fullPath)) continue;
     try {
-      const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
-      if (parsed && typeof parsed === 'object') {
+      const raw = readBoundedFileIfExistsNoFollow(fullPath, DEFAULT_MAX_CONFIG_BYTES, fileName);
+      if (raw === null) continue;
+      const parsed = JSON.parse(raw);
+      if (isPlainObject(parsed)) {
         peers[personaId] = parsed;
       }
     } catch {
-      // Ignore unreadable or malformed peer store
+      // Ignore unreadable, symlinked, oversized, or malformed peer store
     }
   }
   return peers;
@@ -1065,17 +1076,26 @@ function readVibesSummary(root = process.cwd()) {
 
   if (manifestPresent) {
     try {
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-      if (Array.isArray(manifest.attestations)) {
-        attestationsCount = manifest.attestations.length;
-      } else if (Number.isFinite(Number(manifest.attestationsCount))) {
-        attestationsCount = Number(manifest.attestationsCount);
-      }
-      if (manifest.latestPrismRisk !== undefined) {
-        latestPrismRisk = manifest.latestPrismRisk;
+      const rawManifest = readBoundedFileIfExistsNoFollow(
+        manifestPath,
+        DEFAULT_MAX_CONFIG_BYTES,
+        'VIBES manifest'
+      );
+      if (rawManifest !== null) {
+        const manifest = JSON.parse(rawManifest);
+        if (isPlainObject(manifest)) {
+          if (Array.isArray(manifest.attestations)) {
+            attestationsCount = manifest.attestations.length;
+          } else if (Number.isFinite(Number(manifest.attestationsCount))) {
+            attestationsCount = Number(manifest.attestationsCount);
+          }
+          if (manifest.latestPrismRisk !== undefined) {
+            latestPrismRisk = manifest.latestPrismRisk;
+          }
+        }
       }
     } catch {
-      // Malformed manifest; remain read-only and graceful
+      // Malformed or unsafe manifest; remain read-only and graceful
     }
   }
 
@@ -1092,10 +1112,14 @@ function readVibesSummary(root = process.cwd()) {
   let annotationsCount = 0;
   if (annotationsPresent) {
     try {
-      const lines = fs
-        .readFileSync(annotationsPath, 'utf8')
-        .split(/\r?\n/)
-        .filter((l) => l.trim());
+      const rawAnnotations = readBoundedFileIfExistsNoFollow(
+        annotationsPath,
+        2 * 1024 * 1024,
+        'VIBES annotations'
+      );
+      const lines = rawAnnotations
+        ? rawAnnotations.split(/\r?\n/).filter((l) => l.trim())
+        : [];
       for (const line of lines) {
         try {
           const entry = JSON.parse(line);
@@ -1318,26 +1342,44 @@ function sharedLedgerFile(root = process.cwd()) {
 function updateGitInfoExclude(root, shouldExclude) {
   const resolved = path.resolve(root || process.cwd());
   const gitDir = path.join(resolved, '.git');
-  if (!fs.existsSync(gitDir)) return;
   let actualGitDir = gitDir;
   try {
-    const stat = fs.statSync(gitDir);
+    const stat = fs.lstatSync(gitDir);
+    if (stat.isSymbolicLink()) return;
     if (stat.isFile()) {
-      const ptr = fs.readFileSync(gitDir, 'utf8').match(/^gitdir:\s*(.+)$/m);
+      const rawGitFile = readBoundedFileIfExistsNoFollow(gitDir, 8192, '.git file');
+      const ptr = rawGitFile ? rawGitFile.match(/^gitdir:\s*(.+)$/m) : null;
       if (ptr) actualGitDir = path.resolve(resolved, ptr[1].trim());
+    } else if (!stat.isDirectory()) {
+      return;
     }
+    const actualStat = assertNotSymlinkIfExists(actualGitDir, '.git dir');
+    if (!actualStat || !actualStat.isDirectory()) return;
   } catch {
     return;
   }
 
-  const excludePath = path.join(actualGitDir, 'info', 'exclude');
+  const infoDir = path.join(actualGitDir, 'info');
+  const excludePath = path.join(infoDir, 'exclude');
+  try {
+    assertNotSymlinkIfExists(infoDir, '.git/info');
+    assertNotSymlinkIfExists(excludePath, '.git/info/exclude');
+  } catch {
+    return;
+  }
+
   let lines = [];
-  if (fs.existsSync(excludePath)) {
-    try {
-      lines = fs.readFileSync(excludePath, 'utf8').replace(/\r\n/g, '\n').split('\n');
-    } catch {
-      lines = [];
+  try {
+    const rawExclude = readBoundedFileIfExistsNoFollow(
+      excludePath,
+      DEFAULT_MAX_CONFIG_BYTES,
+      '.git/info/exclude'
+    );
+    if (rawExclude !== null) {
+      lines = rawExclude.replace(/\r\n/g, '\n').split('\n');
     }
+  } catch {
+    lines = [];
   }
 
   const entry = '.dealmaker.json';
@@ -1349,30 +1391,47 @@ function updateGitInfoExclude(root, shouldExclude) {
     filtered.push(entry);
   }
   const content = filtered.length > 0 ? `${filtered.join('\n').replace(/\n+$/, '')}\n` : '';
-  fs.mkdirSync(path.dirname(excludePath), { recursive: true });
-  fs.writeFileSync(excludePath, content, 'utf8');
+  writeFileAtomic(excludePath, content, {
+    mode: 0o644,
+    ensureDir: true,
+    label: '.git/info/exclude',
+  });
 }
 
 function readLedger(root = process.cwd(), env = process.env) {
   const sharedPath = sharedLedgerFile(root);
   const localPath = localLedgerFile(root, env);
 
-  if (fs.existsSync(sharedPath)) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(sharedPath, 'utf8'));
-      return sanitizeLedger(Object.assign({}, parsed, { shared: parsed.shared !== false }));
-    } catch {
-      // Fall through to local/default
+  try {
+    const rawShared = readBoundedFileIfExistsNoFollow(
+      sharedPath,
+      DEFAULT_MAX_CONFIG_BYTES,
+      '.dealmaker.json'
+    );
+    if (rawShared !== null) {
+      const parsed = JSON.parse(rawShared);
+      if (isPlainObject(parsed)) {
+        return sanitizeLedger(Object.assign({}, parsed, { shared: parsed.shared !== false }));
+      }
     }
+  } catch {
+    // Fall through to local/default
   }
 
-  if (fs.existsSync(localPath)) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(localPath, 'utf8'));
-      return sanitizeLedger(Object.assign({}, parsed, { shared: false }));
-    } catch {
-      // Fall through to default
+  try {
+    const rawLocal = readBoundedFileIfExistsNoFollow(
+      localPath,
+      DEFAULT_MAX_CONFIG_BYTES,
+      'local deal ledger'
+    );
+    if (rawLocal !== null) {
+      const parsed = JSON.parse(rawLocal);
+      if (isPlainObject(parsed)) {
+        return sanitizeLedger(Object.assign({}, parsed, { shared: false }));
+      }
     }
+  } catch {
+    // Fall through to default
   }
 
   return defaultLedger();
@@ -1477,8 +1536,11 @@ function appendRainmakerInbox(root = process.cwd(), proposal = {}) {
     throw new Error(`.rainmaker-inbox.jsonl censorship violation (${sens})`);
   }
 
-  fs.mkdirSync(path.dirname(inboxPath), { recursive: true });
-  fs.appendFileSync(inboxPath, `${line}\n`, 'utf8');
+  appendLineNoFollow(inboxPath, `${line}\n`, {
+    mode: 0o644,
+    ensureDir: true,
+    label: '.rainmaker-inbox.jsonl',
+  });
   return record;
 }
 

@@ -21,7 +21,7 @@ DealMaker/
 ├── LICENSE                              # MIT License (copyright DealMaker contributors)
 ├── README.md                            # Product overview, 3 gates, 8-harness install guide & Crew Universe integration
 ├── SPEC.md                              # This engineering specification
-├── package.json                         # Zero-dependency Node >=18 package ("name": "dealmaker", "version": "0.1.5")
+├── package.json                         # Zero-dependency Node >=18 package ("name": "dealmaker", "version": "0.1.6")
 ├── favicon.ico                          # Root multi-size ICO synced with assets/favicon.ico
 ├── plugin.json                          # Root harness manifest (no hooks key)
 ├── gemini-extension.json                # Gemini CLI extension manifest (contextFileName: AGENTS.md)

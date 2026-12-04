@@ -278,4 +278,206 @@ describe('DealMaker Antigravity 1x Skills/Agents Mode (scripts/antigravity-mode.
       sb.cleanup();
     }
   });
+
+  it('removes dangling "agents" from plugin.json and .cursor-plugin/plugin.json in skills mode and restores it in agents mode without touching other manifests', () => {
+    const sb = createSandbox('dealmaker-agy-manifest-sync-');
+    try {
+      const pluginDir = path.join(sb.base, 'plugin');
+      fs.mkdirSync(path.join(pluginDir, 'agents'), { recursive: true });
+      fs.mkdirSync(path.join(pluginDir, '.cursor-plugin'), { recursive: true });
+      fs.mkdirSync(path.join(pluginDir, '.claude-plugin'), { recursive: true });
+      fs.mkdirSync(path.join(pluginDir, '.codex-plugin'), { recursive: true });
+      fs.mkdirSync(path.join(pluginDir, '.github', 'plugin'), { recursive: true });
+
+      fs.writeFileSync(path.join(pluginDir, 'agents', 'dealmaker.md'), '# agent\n', 'utf8');
+      fs.writeFileSync(
+        path.join(pluginDir, 'plugin.json'),
+        JSON.stringify({ name: 'dealmaker', skills: './skills', agents: './agents' }, null, 2) + '\n',
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(pluginDir, '.cursor-plugin', 'plugin.json'),
+        JSON.stringify({ name: 'dealmaker', skills: './skills', agents: './agents' }, null, 2) + '\n',
+        'utf8'
+      );
+      const claudeManifestPath = path.join(pluginDir, '.claude-plugin', 'plugin.json');
+      const codexManifestPath = path.join(pluginDir, '.codex-plugin', 'plugin.json');
+      const githubManifestPath = path.join(pluginDir, '.github', 'plugin', 'plugin.json');
+      const untouchedManifest = JSON.stringify({ name: 'dealmaker', skills: './skills' }, null, 2) + '\n';
+      fs.writeFileSync(claudeManifestPath, untouchedManifest, 'utf8');
+      fs.writeFileSync(codexManifestPath, untouchedManifest, 'utf8');
+      fs.writeFileSync(githubManifestPath, untouchedManifest, 'utf8');
+
+      // 1. Switch to skills mode -> strips "agents" from plugin.json and .cursor-plugin/plugin.json
+      const toSkills = agyMode.applyAntigravityPluginMode(pluginDir, 'skills');
+      assert.equal(toSkills.status, 'disabled-agents');
+      assert.equal(toSkills.changed, true);
+
+      const rootManifestSkills = JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8'));
+      const cursorManifestSkills = JSON.parse(
+        fs.readFileSync(path.join(pluginDir, '.cursor-plugin', 'plugin.json'), 'utf8')
+      );
+      assert.equal(Object.prototype.hasOwnProperty.call(rootManifestSkills, 'agents'), false);
+      assert.equal(Object.prototype.hasOwnProperty.call(cursorManifestSkills, 'agents'), false);
+      assert.equal(rootManifestSkills.skills, './skills');
+      assert.equal(cursorManifestSkills.skills, './skills');
+
+      // Other harness manifests remain completely untouched
+      assert.equal(fs.readFileSync(claudeManifestPath, 'utf8'), untouchedManifest);
+      assert.equal(fs.readFileSync(codexManifestPath, 'utf8'), untouchedManifest);
+      assert.equal(fs.readFileSync(githubManifestPath, 'utf8'), untouchedManifest);
+
+      // 2. Switch back to agents mode -> restores "agents": "./agents" in both
+      const toAgents = agyMode.applyAntigravityPluginMode(pluginDir, 'agents');
+      assert.equal(toAgents.status, 'enabled-agents');
+      assert.equal(toAgents.changed, true);
+
+      const rootManifestAgents = JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8'));
+      const cursorManifestAgents = JSON.parse(
+        fs.readFileSync(path.join(pluginDir, '.cursor-plugin', 'plugin.json'), 'utf8')
+      );
+      assert.equal(rootManifestAgents.agents, './agents');
+      assert.equal(cursorManifestAgents.agents, './agents');
+
+      // Still never injects "agents" into claude/codex/github manifests
+      assert.equal(fs.readFileSync(claudeManifestPath, 'utf8'), untouchedManifest);
+      assert.equal(fs.readFileSync(codexManifestPath, 'utf8'), untouchedManifest);
+      assert.equal(fs.readFileSync(githubManifestPath, 'utf8'), untouchedManifest);
+    } finally {
+      sb.cleanup();
+    }
+  });
+
+  it('repairs stale dangling "agents" on already-skills re-run and restores missing "agents" on already-agents re-run', () => {
+    const sb = createSandbox('dealmaker-agy-repair-');
+    try {
+      const pluginDir = path.join(sb.base, 'plugin-repair');
+      fs.mkdirSync(path.join(pluginDir, 'agents.disabled'), { recursive: true });
+      fs.mkdirSync(path.join(pluginDir, '.cursor-plugin'), { recursive: true });
+      fs.writeFileSync(path.join(pluginDir, 'agents.disabled', 'dealmaker.md'), '# agent\n', 'utf8');
+      fs.writeFileSync(
+        path.join(pluginDir, 'plugin.json'),
+        JSON.stringify({ name: 'dealmaker', agents: './agents' }, null, 2) + '\n',
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(pluginDir, '.cursor-plugin', 'plugin.json'),
+        JSON.stringify({ name: 'dealmaker', agents: './agents' }, null, 2) + '\n',
+        'utf8'
+      );
+
+      // Re-running skills mode when already disabled repairs dangling manifests
+      const repairedSkills = agyMode.applyAntigravityPluginMode(pluginDir, 'skills');
+      assert.equal(repairedSkills.status, 'already-skills');
+      assert.equal(repairedSkills.changed, true);
+      assert.equal(
+        Object.prototype.hasOwnProperty.call(
+          JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8')),
+          'agents'
+        ),
+        false
+      );
+      assert.equal(
+        Object.prototype.hasOwnProperty.call(
+          JSON.parse(fs.readFileSync(path.join(pluginDir, '.cursor-plugin', 'plugin.json'), 'utf8')),
+          'agents'
+        ),
+        false
+      );
+
+      // Second idempotent skills call reports changed: false
+      const noopSkills = agyMode.applyAntigravityPluginMode(pluginDir, 'skills');
+      assert.equal(noopSkills.status, 'already-skills');
+      assert.equal(noopSkills.changed, false);
+
+      // Switch to agents, remove "agents" manually, and verify already-agents repairs it
+      agyMode.applyAntigravityPluginMode(pluginDir, 'agents');
+      fs.writeFileSync(
+        path.join(pluginDir, 'plugin.json'),
+        JSON.stringify({ name: 'dealmaker' }, null, 2) + '\n',
+        'utf8'
+      );
+      const repairedAgents = agyMode.applyAntigravityPluginMode(pluginDir, 'agents');
+      assert.equal(repairedAgents.status, 'already-agents');
+      assert.equal(repairedAgents.changed, true);
+      assert.equal(
+        JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8')).agents,
+        './agents'
+      );
+    } finally {
+      sb.cleanup();
+    }
+  });
+
+  it('rejects nested symlinks inside agents/ and agents.disabled/ fail-closed before swap', () => {
+    const sb = createSandbox('dealmaker-agy-nested-symlink-');
+    try {
+      const outsideFile = path.join(sb.base, 'outside-secret.md');
+      fs.writeFileSync(outsideFile, 'secret\n', 'utf8');
+
+      // 1. Nested symlink inside agents/
+      const plugin1 = path.join(sb.base, 'plugin-nested-agents');
+      fs.mkdirSync(path.join(plugin1, 'agents', 'sub'), { recursive: true });
+      fs.symlinkSync(outsideFile, path.join(plugin1, 'agents', 'sub', 'nested-link.md'));
+      assert.throws(
+        () => agyMode.applyAntigravityPluginMode(plugin1, 'skills'),
+        /Refusing symlink inside agents/
+      );
+      assert.equal(fs.existsSync(path.join(plugin1, 'agents.disabled')), false);
+      assert.ok(fs.existsSync(path.join(plugin1, 'agents', 'sub', 'nested-link.md')));
+
+      // 2. Nested symlink inside agents.disabled/
+      const plugin2 = path.join(sb.base, 'plugin-nested-disabled');
+      fs.mkdirSync(path.join(plugin2, 'agents.disabled', 'sub'), { recursive: true });
+      fs.symlinkSync(outsideFile, path.join(plugin2, 'agents.disabled', 'sub', 'nested-link.md'));
+      assert.throws(
+        () => agyMode.applyAntigravityPluginMode(plugin2, 'agents'),
+        /Refusing symlink inside agents\.disabled/
+      );
+      assert.equal(fs.existsSync(path.join(plugin2, 'agents')), false);
+      assert.ok(fs.existsSync(path.join(plugin2, 'agents.disabled', 'sub', 'nested-link.md')));
+    } finally {
+      sb.cleanup();
+    }
+  });
+
+  it('uses O_EXCL/O_NOFOLLOW atomic writes via lib/fs-safe and leaves zero .tmp or swap staging files', () => {
+    const sb = createSandbox('dealmaker-agy-atomic-');
+    try {
+      const modeSource = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'antigravity-mode.js'), 'utf8');
+      assert.ok(modeSource.includes("require('../lib/fs-safe')"), 'must import shared lib/fs-safe');
+      assert.equal(modeSource.includes('writeFileAtomicSameDir'), false, 'must not retain predictable temp writer');
+      assert.equal(modeSource.includes('atomicNonce'), false, 'must not use predictable atomicNonce');
+
+      const homeDir = path.join(sb.base, 'atomic-home');
+      const pluginDir = path.join(sb.base, 'atomic-plugin');
+      fs.mkdirSync(path.join(pluginDir, 'agents'), { recursive: true });
+      fs.writeFileSync(path.join(pluginDir, 'agents', 'dealmaker.md'), '# agent\n', 'utf8');
+      fs.writeFileSync(
+        path.join(pluginDir, 'plugin.json'),
+        JSON.stringify({ name: 'dealmaker', agents: './agents' }, null, 2) + '\n',
+        'utf8'
+      );
+
+      agyMode.applyAntigravityPluginMode(pluginDir, 'skills');
+      agyMode.syncAntigravityGlobalRule(homeDir, 'skills');
+      agyMode.syncAntigravityGlobalRule(homeDir, 'agents');
+
+      const pluginEntries = fs.readdirSync(pluginDir);
+      assert.equal(
+        pluginEntries.some((e) => e.endsWith('.tmp') || e.startsWith('.agents-swap-') || e.startsWith('.dealmaker-')),
+        false,
+        `Unexpected temp/staging leftovers in pluginDir: ${JSON.stringify(pluginEntries)}`
+      );
+
+      const geminiEntries = fs.readdirSync(path.join(homeDir, '.gemini'));
+      assert.equal(
+        geminiEntries.some((e) => e.endsWith('.tmp')),
+        false,
+        `Unexpected .tmp leftovers in .gemini: ${JSON.stringify(geminiEntries)}`
+      );
+    } finally {
+      sb.cleanup();
+    }
+  });
 });

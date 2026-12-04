@@ -8,6 +8,21 @@
 
 const fs = require('fs');
 const path = require('path');
+const {
+  assertNoSymlinksInTree,
+  readBoundedFileIfExistsNoFollow,
+  readJsonObjectNoFollow,
+  writeFileAtomic,
+  writeJsonAtomic,
+  copyTreeSafe,
+  removePathSafe,
+} = require('../lib/fs-safe');
+
+const MAX_GEMINI_MD_BYTES = 256 * 1024;
+const ANTIGRAVITY_MANIFEST_SPECS = [
+  { relDir: null, relFile: 'plugin.json' },
+  { relDir: '.cursor-plugin', relFile: path.join('.cursor-plugin', 'plugin.json') },
+];
 
 const SKILLS_ALIASES = new Set(['skills', 'skill', '1x', 'off', 'disabled', 'false', '0']);
 const AGENTS_ALIASES = new Set(['agents', 'agent', 'custom', '4x', 'on', 'enabled', 'true', '1']);
@@ -23,8 +38,6 @@ const ANTIGRAVITY_1X_RULE_BLOCK = [
   '- Reversible anytime: re-run installer with `--antigravity-mode=agents` (or `--antigravity-agents`).',
   RULE_END_MARKER,
 ].join('\n');
-
-let atomicNonce = 0;
 
 function normalizeAntigravityMode(raw, flagName = '--antigravity-mode', opts = {}) {
   const requireValue = Boolean(opts && opts.requireValue);
@@ -108,21 +121,102 @@ function assertFileNotSymlinkIfExists(targetPath, label) {
 }
 
 function swapDirectoryContents(pluginDir, srcDir, dstDir, dstAlreadyExists) {
-  const tmpDir = path.join(
-    pluginDir,
-    `.agents-swap.${process.pid}.${Date.now()}-${++atomicNonce}.tmp`
-  );
-  try {
-    fs.cpSync(srcDir, tmpDir, { recursive: true, dereference: false });
-    if (dstAlreadyExists) {
-      fs.rmSync(dstDir, { recursive: true, force: true });
-    }
-    fs.renameSync(tmpDir, dstDir);
-    fs.rmSync(srcDir, { recursive: true, force: true });
-  } catch (err) {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-    throw err;
+  assertNoSymlinksInTree(srcDir, path.basename(srcDir));
+  if (dstAlreadyExists) {
+    assertNoSymlinksInTree(dstDir, path.basename(dstDir));
   }
+
+  const stageParent = fs.mkdtempSync(path.join(pluginDir, '.agents-swap-'));
+  const stagedCopy = path.join(stageParent, 'payload');
+  let backupPath = null;
+  let dstMoved = false;
+
+  try {
+    copyTreeSafe(srcDir, stagedCopy, {
+      label: path.basename(dstDir),
+      rejectSourceSymlinks: true,
+      boundaryDir: pluginDir,
+    });
+
+    if (dstAlreadyExists) {
+      assertNoSymlinksInTree(dstDir, path.basename(dstDir));
+      backupPath = path.join(stageParent, 'old-dst');
+      fs.renameSync(dstDir, backupPath);
+    }
+
+    try {
+      fs.renameSync(stagedCopy, dstDir);
+      dstMoved = true;
+    } catch (swapErr) {
+      if (backupPath) {
+        try {
+          fs.renameSync(backupPath, dstDir);
+        } catch {
+          // Best-effort rollback
+        }
+      }
+      throw swapErr;
+    }
+
+    removePathSafe(srcDir, {
+      label: path.basename(srcDir),
+      recursive: true,
+      rejectSymlink: true,
+      boundaryDir: pluginDir,
+    });
+  } finally {
+    try {
+      if (!dstMoved || backupPath || fs.existsSync(stageParent)) {
+        fs.rmSync(stageParent, { recursive: true, force: true });
+      }
+    } catch {
+      // Ignore staging cleanup errors
+    }
+  }
+}
+
+function syncPluginManifestAgentsField(resolvedPluginDir, mode) {
+  const updated = [];
+  for (const spec of ANTIGRAVITY_MANIFEST_SPECS) {
+    if (spec.relDir) {
+      const parentDir = path.join(resolvedPluginDir, spec.relDir);
+      const parentStat = assertDirNotSymlinkIfExists(parentDir, spec.relDir);
+      if (!parentStat) continue;
+    }
+
+    const manifestPath = path.join(resolvedPluginDir, spec.relFile);
+    const label = spec.relFile.replace(/\\/g, '/');
+    const fileStat = assertFileNotSymlinkIfExists(manifestPath, label);
+    if (!fileStat) continue;
+
+    const manifest = readJsonObjectNoFollow(manifestPath, {
+      label,
+      allowMissing: false,
+    });
+
+    if (mode === 'skills') {
+      if (Object.prototype.hasOwnProperty.call(manifest, 'agents')) {
+        delete manifest.agents;
+        writeJsonAtomic(manifestPath, manifest, {
+          mode: 0o644,
+          ensureDir: false,
+          label,
+          boundaryDir: resolvedPluginDir,
+        });
+        updated.push(label);
+      }
+    } else if (manifest.agents !== './agents') {
+      manifest.agents = './agents';
+      writeJsonAtomic(manifestPath, manifest, {
+        mode: 0o644,
+        ensureDir: false,
+        label,
+        boundaryDir: resolvedPluginDir,
+      });
+      updated.push(label);
+    }
+  }
+  return updated;
 }
 
 function applyAntigravityPluginMode(pluginDir, mode = 'skills') {
@@ -150,9 +244,17 @@ function applyAntigravityPluginMode(pluginDir, mode = 'skills') {
     };
   }
 
+  if (agentsStat) {
+    assertNoSymlinksInTree(agentsDir, 'agents');
+  }
+  if (disabledStat) {
+    assertNoSymlinksInTree(disabledDir, 'agents.disabled');
+  }
+
   if (resolvedMode === 'skills') {
     if (agentsStat) {
       swapDirectoryContents(resolvedPluginDir, agentsDir, disabledDir, Boolean(disabledStat));
+      syncPluginManifestAgentsField(resolvedPluginDir, 'skills');
       return {
         mode: resolvedMode,
         changed: true,
@@ -162,9 +264,10 @@ function applyAntigravityPluginMode(pluginDir, mode = 'skills') {
         status: 'disabled-agents',
       };
     }
+    const updatedManifests = syncPluginManifestAgentsField(resolvedPluginDir, 'skills');
     return {
       mode: resolvedMode,
-      changed: false,
+      changed: updatedManifests.length > 0,
       pluginDir: resolvedPluginDir,
       agentsDir,
       disabledDir,
@@ -174,6 +277,7 @@ function applyAntigravityPluginMode(pluginDir, mode = 'skills') {
 
   if (disabledStat) {
     swapDirectoryContents(resolvedPluginDir, disabledDir, agentsDir, Boolean(agentsStat));
+    syncPluginManifestAgentsField(resolvedPluginDir, 'agents');
     return {
       mode: resolvedMode,
       changed: true,
@@ -184,31 +288,26 @@ function applyAntigravityPluginMode(pluginDir, mode = 'skills') {
     };
   }
 
+  if (agentsStat) {
+    const updatedManifests = syncPluginManifestAgentsField(resolvedPluginDir, 'agents');
+    return {
+      mode: resolvedMode,
+      changed: updatedManifests.length > 0,
+      pluginDir: resolvedPluginDir,
+      agentsDir,
+      disabledDir,
+      status: 'already-agents',
+    };
+  }
+
   return {
     mode: resolvedMode,
     changed: false,
     pluginDir: resolvedPluginDir,
     agentsDir,
     disabledDir,
-    status: agentsStat ? 'already-agents' : 'no-agents-dir',
+    status: 'no-agents-dir',
   };
-}
-
-function writeFileAtomicSameDir(targetPath, content) {
-  const dir = path.dirname(targetPath);
-  const base = path.basename(targetPath);
-  const tmpPath = path.join(dir, `.${base}.${process.pid}.${Date.now()}-${++atomicNonce}.tmp`);
-  try {
-    fs.writeFileSync(tmpPath, content, 'utf8');
-    fs.renameSync(tmpPath, targetPath);
-  } catch (err) {
-    try {
-      fs.rmSync(tmpPath, { force: true });
-    } catch {
-      // ignore cleanup error
-    }
-    throw err;
-  }
 }
 
 function stripFencedRuleBlock(content) {
@@ -269,7 +368,9 @@ function syncAntigravityGlobalRule(home, mode = 'skills') {
   assertDirNotSymlinkIfExists(geminiDir, '.gemini');
   const mdStat = assertFileNotSymlinkIfExists(geminiMdPath, 'GEMINI.md');
 
-  const existing = mdStat ? fs.readFileSync(geminiMdPath, 'utf8') : '';
+  const existing = mdStat
+    ? readBoundedFileIfExistsNoFollow(geminiMdPath, MAX_GEMINI_MD_BYTES, 'GEMINI.md') || ''
+    : '';
 
   if (resolvedMode === 'agents') {
     if (!mdStat) {
@@ -289,7 +390,11 @@ function syncAntigravityGlobalRule(home, mode = 'skills') {
         status: 'unchanged',
       };
     }
-    writeFileAtomicSameDir(geminiMdPath, stripped.content);
+    writeFileAtomic(geminiMdPath, stripped.content, {
+      mode: 0o644,
+      ensureDir: false,
+      label: 'GEMINI.md',
+    });
     return {
       mode: resolvedMode,
       changed: true,
@@ -310,7 +415,11 @@ function syncAntigravityGlobalRule(home, mode = 'skills') {
     };
   }
 
-  writeFileAtomicSameDir(geminiMdPath, nextContent);
+  writeFileAtomic(geminiMdPath, nextContent, {
+    mode: 0o644,
+    ensureDir: true,
+    label: 'GEMINI.md',
+  });
   return {
     mode: resolvedMode,
     changed: true,

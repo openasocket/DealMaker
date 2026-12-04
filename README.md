@@ -29,7 +29,7 @@
 ---
 
 > [!NOTE]
-> **Full 5-Phase Crew Universe Build Complete & Verified:** All 8 harness manifests, native adapters, `PreToolUse` / `SessionStart` / `SubagentStart` / `UserPromptSubmit` hooks, exact 13-persona `CREW_PIPELINE_ORDER`, unified `$CREW_CONFIG_DIR` 3-Tier Memory engine, all 7 skills (`AGENTS.md` byte-for-byte mirrored to `skills/dealmaker/SKILL.md`), 2 native subagents, Crew Spark (`✦`) template, Dual Adaptive vendored `assets/`, hermetic 8-harness installer (`scripts/install-all.js`), and zero-dependency `npm test` suite are built and verified.
+> **Full 5-Phase Crew Universe Build Complete & Verified:** All 9 harness manifests (including Cursor), native adapters, `PreToolUse` / `SessionStart` / `SubagentStart` / `UserPromptSubmit` hooks, exact 13-persona `CREW_PIPELINE_ORDER`, unified `$CREW_CONFIG_DIR` 3-Tier Memory engine, **Crew Presence Registry**, all 7 skills (`AGENTS.md` byte-for-byte mirrored to `skills/dealmaker/SKILL.md`), 2 native subagents, Crew Spark (`✦`) template, Dual Adaptive vendored `assets/`, hermetic 9-harness installer (`scripts/install-all.js`), and zero-dependency `npm test` suite are built and verified.
 
 ---
 
@@ -94,7 +94,7 @@ Built cleanly via the 5-phase Auto Run playbook in [`.maestro/playbooks/2026-11-
 | `hooks/guard.js` | `PreToolUse` guard blocking hardcoded secrets, `.ai-audit/` VIBES tampering, `.crew.json` policy mutations, prospect PII/URL/path leaks in `.dealmaker.json` / `.rainmaker-inbox.jsonl` / sibling stores, unconfirmed `ExternalMessage` execution, roadmap/compliance overpromises, and Anti-Memory-Poisoning violations. |
 | `hooks/memory.js` | Unified `$CREW_CONFIG_DIR` (`~/.config/crew`) 3-Tier Memory engine with bounded JSONL envelopes (`< 4096`B LF-only), Hard Compliance Compartment Wall (`enclaves/<id>/`), deviation-driven top-K injection (`<= 1,500–2,500` tok), passive GRPO scoring (`grpo-signals.jsonl`), and `Memory Write Authority`. |
 | `hooks/ensemble.js` | Exact 13-persona `CREW_PIPELINE_ORDER` leader election (`headhoncho` → … → `dealmaker`) and domain-routed footer adaptation. |
-| `scripts/install-all.js` | Hermetic 1-command cross-platform installer/updater across all 8 harnesses (`--dry-run`, zero shell interpolation, safe `.cmd` shim resolution, `^[a-z0-9-]+$` Grok TOML merge, superseded cache-version pruning). |
+| `scripts/install-all.js` | Hermetic 1-command cross-platform installer/updater across all 9 harnesses (`--dry-run`, `--harness`, `--mirror-skills`, `--antigravity-mode`, zero shell interpolation, safe `.cmd` shim resolution, `^[a-z0-9-]+$` Grok TOML merge, superseded cache-version pruning, and Crew Presence Registry sync). |
 
 ---
 
@@ -118,14 +118,16 @@ DealMaker integrates with **Crew Spark (`✦`)** (`.crew/sparks.yaml`, `crew spa
 
 ---
 
-## 8-Harness Compatibility & Install
+## 9-Harness Compatibility & Install
 
-Install or sync DealMaker across all 8 detected harnesses in one command:
+Install or sync DealMaker across all 9 detected harnesses (and register in the **Crew Presence Registry**) in one command — see [`INSTALL.md`](./INSTALL.md) for full CLI flags, target paths, and uninstall instructions:
 
 ```bash
 node scripts/install-all.js
 # preview detected harnesses without modifying files:
 node scripts/install-all.js --dry-run
+# selectively sync specific harnesses:
+node scripts/install-all.js --harness claude,cursor
 ```
 
 Per-harness installation targets:
@@ -137,6 +139,9 @@ Per-harness installation targets:
 - **Gemini CLI:** `gemini extensions install https://github.com/openasocket/DealMaker`
 - **Pi / Oh My Pi:** `pi install .`
 - **OpenCode / Kilo Code:** `.opencode/plugins/dealmaker.mjs`
+- **Cursor:** `node scripts/install-all.js --harness cursor` (syncs `~/.cursor/plugins/dealmaker`, rules, skills, agents & `~/.cursor/hooks.json`)
+
+Every installer run also registers DealMaker in the **Crew Presence Registry** (`$CREW_CONFIG_DIR/registry/personas/dealmaker.json` and `$CREW_CONFIG_DIR/registry/presence.jsonl`). Full details: [`INSTALL.md`](./INSTALL.md).
 
 ---
 

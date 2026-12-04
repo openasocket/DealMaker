@@ -6,6 +6,19 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const {
+  DEFAULT_MAX_CONFIG_BYTES,
+  isPlainObject,
+  assertNotSymlinkIfExists,
+  assertNoSymlinksInTree,
+  assertNoSymlinksUnderRoot,
+  readJsonObjectNoFollow,
+  writeJsonAtomic,
+  copyTreeSafe,
+} = require('../lib/fs-safe');
+
+const SAFE_PERSONA_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
+const UNSAFE_ADAPTER_PATH_RE = /["\r\n\0%$`!;|&<>]/;
 
 const CURSOR_EVENTS = [
   { event: 'sessionStart' },
@@ -14,17 +27,47 @@ const CURSOR_EVENTS = [
   { event: 'preToolUse', matcher: 'Write|Edit|MultiEdit|StrReplace|Shell|Bash' },
 ];
 
-function assertNotSymlinkIfExists(targetPath, label = 'path') {
-  let st;
+const DEFAULT_CURSOR_SYNC_ITEMS = [
+  'AGENTS.md',
+  'README.md',
+  'package.json',
+  'crew-persona.json',
+  '.cursor-plugin',
+  'rules',
+  'skills',
+  'agents',
+  'hooks',
+  'lib',
+  'assets',
+];
+
+function lstatIfExists(targetPath) {
   try {
-    st = fs.lstatSync(targetPath);
+    return fs.lstatSync(targetPath);
   } catch (err) {
-    if (err && err.code === 'ENOENT') return;
+    if (err && err.code === 'ENOENT') return null;
     throw err;
   }
-  if (st.isSymbolicLink()) {
-    throw new Error(`Refused symlink ${label}: ${targetPath}`);
+}
+
+function validatePluginId(pluginId) {
+  const id = typeof pluginId === 'string' ? pluginId.trim() : '';
+  if (!SAFE_PERSONA_ID_RE.test(id)) {
+    throw new Error(`Invalid Cursor pluginId "${pluginId}": must match ${SAFE_PERSONA_ID_RE}`);
   }
+  return id;
+}
+
+function validateAdapterPath(adapterPath) {
+  if (typeof adapterPath !== 'string' || !adapterPath.trim()) {
+    throw new Error('Unsafe Cursor adapter path: must be a non-empty string');
+  }
+  if (UNSAFE_ADAPTER_PATH_RE.test(adapterPath) || adapterPath.endsWith('\\')) {
+    throw new Error(
+      `Unsafe Cursor adapter path "${adapterPath}": contains disallowed shell or quote characters`
+    );
+  }
+  return adapterPath;
 }
 
 function resolveCursorRoot(home, env = process.env) {
@@ -34,47 +77,87 @@ function resolveCursorRoot(home, env = process.env) {
   return path.join(home || os.homedir(), '.cursor');
 }
 
-function findCursorBinary(env = process.env) {
-  const isWin = process.platform === 'win32';
+function getEnvPathValue(env, isWin) {
+  if (!env || typeof env !== 'object') return '';
+  if (!isWin) return String(env.PATH || '');
+  if (typeof env.PATH === 'string' && env.PATH) return env.PATH;
+  if (typeof env.Path === 'string' && env.Path) return env.Path;
+  for (const [key, val] of Object.entries(env)) {
+    if (key.toLowerCase() === 'path' && typeof val === 'string' && val) {
+      return val;
+    }
+  }
+  return '';
+}
+
+function isExecutableCandidate(candidate, isWin) {
+  try {
+    const st = fs.statSync(candidate);
+    if (!st.isFile()) return false;
+    if (!isWin) {
+      fs.accessSync(candidate, fs.constants.X_OK);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function findCursorBinary(env = process.env, platform = process.platform) {
+  const isWin = platform === 'win32';
   const home = (env && (env.HOME || env.USERPROFILE)) || os.homedir();
   const pathSep = isWin ? ';' : ':';
-  const rawDirs = ((env && env.PATH) || '').split(pathSep).filter(Boolean);
+  const rawPath = getEnvPathValue(env, isWin);
+  const rawDirs = rawPath
+    .split(pathSep)
+    .map((d) => d.trim().replace(/^"(.*)"$/, '$1'))
+    .filter(Boolean);
   const extraDirs = isWin
     ? [path.join(home, 'AppData', 'Local', 'Programs', 'cursor', 'resources', 'app', 'bin')]
     : ['/usr/local/bin', '/opt/homebrew/bin', path.join(home, '.local', 'bin')];
   const dirs = [...new Set([...rawDirs, ...extraDirs])];
-  const names = isWin ? ['cursor.cmd', 'cursor.exe', 'cursor-agent.cmd', 'cursor-agent.exe'] : ['cursor', 'cursor-agent'];
+  // On Windows, prefer native .exe before .cmd/.bat shims and never resolve .ps1.
+  const names = isWin
+    ? ['cursor.exe', 'cursor.cmd', 'cursor.bat', 'cursor-agent.exe', 'cursor-agent.cmd', 'cursor-agent.bat']
+    : ['cursor', 'cursor-agent'];
   for (const dir of dirs) {
     for (const name of names) {
       const candidate = path.join(dir, name);
-      try {
-        if (fs.statSync(candidate).isFile()) return candidate;
-      } catch { /* next */ }
+      if (isExecutableCandidate(candidate, isWin)) {
+        return candidate;
+      }
     }
   }
   return null;
 }
 
 function mergeCursorHooksJson(existing, pluginId, pluginDir) {
-  const base = existing && typeof existing === 'object' && !Array.isArray(existing) ? { ...existing } : {};
+  const safePluginId = validatePluginId(pluginId);
+  if (existing !== undefined && existing !== null && !isPlainObject(existing)) {
+    throw new Error('Expected plain JSON object for Cursor hooks.json');
+  }
+  const base = isPlainObject(existing) ? { ...existing } : {};
   base.version = 1;
-  const hooks = base.hooks && typeof base.hooks === 'object' && !Array.isArray(base.hooks)
-    ? { ...base.hooks }
-    : {};
-  const adapterPath = path.join(pluginDir, 'hooks', 'cursor-adapter.js');
-  const marker = `/${pluginId}/hooks/cursor-adapter.js`;
-  const winMarker = `\\${pluginId}\\hooks\\cursor-adapter.js`;
+  if (base.hooks !== undefined && !isPlainObject(base.hooks)) {
+    throw new Error('Expected plain JSON object for "hooks" in Cursor hooks.json');
+  }
+  const hooks = isPlainObject(base.hooks) ? { ...base.hooks } : {};
+
+  const adapterPath = validateAdapterPath(path.join(pluginDir, 'hooks', 'cursor-adapter.js'));
+  const marker = `/${safePluginId}/hooks/cursor-adapter.js`;
+  const winMarker = `\\${safePluginId}\\hooks\\cursor-adapter.js`;
 
   for (const spec of CURSOR_EVENTS) {
     const prev = Array.isArray(hooks[spec.event]) ? hooks[spec.event] : [];
     const filtered = prev.filter((item) => {
       if (!item || typeof item !== 'object') return true;
       const cmd = String(item.command || '');
-      return !cmd.includes(marker) && !cmd.includes(winMarker) && item._crewPersona !== pluginId;
+      return !cmd.includes(marker) && !cmd.includes(winMarker) && item._crewPersona !== safePluginId;
     });
     const entry = {
       command: `node "${adapterPath}" ${spec.event}`,
       timeout: 10,
+      _crewPersona: safePluginId,
     };
     if (spec.matcher) entry.matcher = spec.matcher;
     filtered.push(entry);
@@ -86,14 +169,17 @@ function mergeCursorHooksJson(existing, pluginId, pluginDir) {
 }
 
 function syncCursorHarness({ rootDir, pluginId, version, env = process.env, home, dryRun = false, syncItems = [] }) {
+  const safePluginId = validatePluginId(pluginId);
   const resolvedHome = home || (env && (env.HOME || env.USERPROFILE)) || os.homedir();
   const cursorRoot = resolveCursorRoot(resolvedHome, env);
   const binPath = findCursorBinary(env);
-  const hasDir = fs.existsSync(cursorRoot);
+  const rootStat = lstatIfExists(cursorRoot);
+  const hasDir = rootStat !== null;
 
   if (!binPath && !hasDir) {
     return {
       harness: 'Cursor',
+      name: 'Cursor',
       id: 'cursor',
       detected: false,
       status: 'skipped',
@@ -107,6 +193,7 @@ function syncCursorHarness({ rootDir, pluginId, version, env = process.env, home
   if (dryRun) {
     return {
       harness: 'Cursor',
+      name: 'Cursor',
       id: 'cursor',
       detected: true,
       binary: binPath || cursorRoot,
@@ -118,85 +205,110 @@ function syncCursorHarness({ rootDir, pluginId, version, env = process.env, home
     };
   }
 
-  assertNotSymlinkIfExists(cursorRoot, 'cursor root');
-  fs.mkdirSync(cursorRoot, { recursive: true });
-
   const pluginsDir = path.join(cursorRoot, 'plugins');
-  const pluginDest = path.join(pluginsDir, pluginId);
-  assertNotSymlinkIfExists(pluginsDir, 'cursor plugins dir');
-  assertNotSymlinkIfExists(pluginDest, 'cursor plugin dir');
+  const pluginDest = path.join(pluginsDir, safePluginId);
+  const destSkills = path.join(cursorRoot, 'skills');
+  const destAgents = path.join(cursorRoot, 'agents');
+  const destRules = path.join(cursorRoot, 'rules');
+  const hooksFile = path.join(cursorRoot, 'hooks.json');
+
+  // Fail-closed intermediate-directory symlink validation BEFORE any read, mkdir, or copy.
+  assertNotSymlinkIfExists(cursorRoot, 'cursor root');
+  assertNoSymlinksUnderRoot(pluginsDir, cursorRoot, 'cursor plugins dir');
+  assertNoSymlinksUnderRoot(pluginDest, cursorRoot, 'cursor plugin dir');
+  assertNoSymlinksInTree(pluginDest, 'cursor plugin dir');
+  assertNoSymlinksUnderRoot(destSkills, cursorRoot, 'cursor skills dir');
+  assertNoSymlinksUnderRoot(destAgents, cursorRoot, 'cursor agents dir');
+  assertNoSymlinksUnderRoot(destRules, cursorRoot, 'cursor rules dir');
+  assertNoSymlinksUnderRoot(hooksFile, cursorRoot, 'cursor hooks.json');
+
+  // Pre-validate adapterPath and existing hooks.json fail-closed BEFORE mutating any files on disk.
+  validateAdapterPath(path.join(pluginDest, 'hooks', 'cursor-adapter.js'));
+  const existingHooks = readJsonObjectNoFollow(hooksFile, {
+    maxBytes: DEFAULT_MAX_CONFIG_BYTES,
+    label: 'cursor hooks.json',
+    allowMissing: true,
+    fallback: {},
+  });
+  const mergedHooks = mergeCursorHooksJson(existingHooks, safePluginId, pluginDest);
+
+  fs.mkdirSync(cursorRoot, { recursive: true });
   fs.mkdirSync(pluginDest, { recursive: true });
 
-  const items = syncItems.length > 0
-    ? syncItems
-    : ['AGENTS.md', 'README.md', 'package.json', 'crew-persona.json', '.cursor-plugin', 'rules', 'skills', 'agents', 'hooks', 'assets'];
+  const items = syncItems.length > 0 ? syncItems : DEFAULT_CURSOR_SYNC_ITEMS;
   for (const item of items) {
     const src = path.join(rootDir, item);
-    if (!fs.existsSync(src)) continue;
-    fs.cpSync(src, path.join(pluginDest, item), { recursive: true, force: true });
+    const srcStat = lstatIfExists(src);
+    if (!srcStat) continue;
+    copyTreeSafe(src, path.join(pluginDest, item), {
+      label: `cursor plugin item ${item}`,
+      boundaryDir: cursorRoot,
+      excludeNames: ['.git', 'node_modules', '.DS_Store'],
+    });
   }
 
   // Sync skills into ~/.cursor/skills/<skill-name>
   const srcSkills = path.join(rootDir, 'skills');
-  if (fs.existsSync(srcSkills)) {
-    const destSkills = path.join(cursorRoot, 'skills');
-    assertNotSymlinkIfExists(destSkills, 'cursor skills dir');
+  const srcSkillsStat = lstatIfExists(srcSkills);
+  if (srcSkillsStat && srcSkillsStat.isDirectory()) {
+    assertNoSymlinksUnderRoot(destSkills, cursorRoot, 'cursor skills dir');
     fs.mkdirSync(destSkills, { recursive: true });
     for (const ent of fs.readdirSync(srcSkills, { withFileTypes: true })) {
-      if (!ent.isDirectory()) continue;
-      if (!fs.existsSync(path.join(srcSkills, ent.name, 'SKILL.md'))) continue;
+      if (!ent.isDirectory() || ent.isSymbolicLink()) continue;
+      const skillSrc = path.join(srcSkills, ent.name);
+      const skillMdStat = lstatIfExists(path.join(skillSrc, 'SKILL.md'));
+      if (!skillMdStat || !skillMdStat.isFile()) continue;
       const target = path.join(destSkills, ent.name);
-      assertNotSymlinkIfExists(target, 'cursor skill dir');
-      fs.cpSync(path.join(srcSkills, ent.name), target, { recursive: true, force: true });
+      copyTreeSafe(skillSrc, target, {
+        label: `cursor skill ${ent.name}`,
+        boundaryDir: cursorRoot,
+        excludeNames: ['.git', 'node_modules', '.DS_Store'],
+      });
     }
   }
 
   // Sync agents into ~/.cursor/agents/
   const srcAgents = path.join(rootDir, 'agents');
-  if (fs.existsSync(srcAgents)) {
-    const destAgents = path.join(cursorRoot, 'agents');
-    assertNotSymlinkIfExists(destAgents, 'cursor agents dir');
+  const srcAgentsStat = lstatIfExists(srcAgents);
+  if (srcAgentsStat && srcAgentsStat.isDirectory()) {
+    assertNoSymlinksUnderRoot(destAgents, cursorRoot, 'cursor agents dir');
     fs.mkdirSync(destAgents, { recursive: true });
     for (const ent of fs.readdirSync(srcAgents, { withFileTypes: true })) {
-      if (!ent.isFile() || !ent.name.endsWith('.md')) continue;
+      if (!ent.isFile() || ent.isSymbolicLink() || !ent.name.endsWith('.md')) continue;
       const target = path.join(destAgents, ent.name);
-      assertNotSymlinkIfExists(target, 'cursor agent file');
-      fs.copyFileSync(path.join(srcAgents, ent.name), target);
+      copyTreeSafe(path.join(srcAgents, ent.name), target, {
+        label: `cursor agent ${ent.name}`,
+        boundaryDir: cursorRoot,
+      });
     }
   }
 
   // Sync Cursor MDC rule into ~/.cursor/rules/<pluginId>.mdc
   const srcRules = path.join(rootDir, 'rules');
-  if (fs.existsSync(srcRules)) {
-    const destRules = path.join(cursorRoot, 'rules');
-    assertNotSymlinkIfExists(destRules, 'cursor rules dir');
+  const srcRulesStat = lstatIfExists(srcRules);
+  if (srcRulesStat && srcRulesStat.isDirectory()) {
+    assertNoSymlinksUnderRoot(destRules, cursorRoot, 'cursor rules dir');
     fs.mkdirSync(destRules, { recursive: true });
     for (const ent of fs.readdirSync(srcRules, { withFileTypes: true })) {
-      if (!ent.isFile() || !ent.name.endsWith('.mdc')) continue;
+      if (!ent.isFile() || ent.isSymbolicLink() || !ent.name.endsWith('.mdc')) continue;
       const target = path.join(destRules, ent.name);
-      assertNotSymlinkIfExists(target, 'cursor rule file');
-      fs.copyFileSync(path.join(srcRules, ent.name), target);
+      copyTreeSafe(path.join(srcRules, ent.name), target, {
+        label: `cursor rule ${ent.name}`,
+        boundaryDir: cursorRoot,
+      });
     }
   }
 
-  // Idempotently merge Cursor hooks into ~/.cursor/hooks.json (preserving sibling personas & user hooks)
-  const hooksFile = path.join(cursorRoot, 'hooks.json');
-  assertNotSymlinkIfExists(hooksFile, 'cursor hooks.json');
-  let existingHooks = {};
-  try {
-    if (fs.existsSync(hooksFile)) {
-      existingHooks = JSON.parse(fs.readFileSync(hooksFile, 'utf8'));
-    }
-  } catch {
-    existingHooks = {};
-  }
-  const mergedHooks = mergeCursorHooksJson(existingHooks, pluginId, pluginDest);
-  const tmpHooks = `${hooksFile}.${process.pid}.${Date.now().toString(36)}.tmp`;
-  fs.writeFileSync(tmpHooks, JSON.stringify(mergedHooks, null, 2) + '\n', { mode: 0o600 });
-  fs.renameSync(tmpHooks, hooksFile);
+  // Atomically write pre-validated & merged ~/.cursor/hooks.json
+  writeJsonAtomic(hooksFile, mergedHooks, {
+    mode: 0o600,
+    label: 'cursor hooks.json',
+    boundaryDir: cursorRoot,
+  });
 
   return {
     harness: 'Cursor',
+    name: 'Cursor',
     id: 'cursor',
     detected: true,
     binary: binPath || cursorRoot,
@@ -209,7 +321,10 @@ function syncCursorHarness({ rootDir, pluginId, version, env = process.env, home
 }
 
 module.exports = {
+  SAFE_PERSONA_ID_RE,
   CURSOR_EVENTS,
+  DEFAULT_CURSOR_SYNC_ITEMS,
+  validateAdapterPath,
   resolveCursorRoot,
   findCursorBinary,
   mergeCursorHooksJson,

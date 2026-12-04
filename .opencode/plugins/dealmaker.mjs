@@ -12,6 +12,11 @@ const pluginDir = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 
 const {
+  DEFAULT_MAX_CONFIG_BYTES,
+  assertNotSymlinkIfExists,
+  readBoundedFileIfExistsNoFollow,
+} = require('../../lib/fs-safe.js');
+const {
   defaultLevel,
   normalizeLevel,
   rules,
@@ -75,13 +80,24 @@ export function assembleContextPayload(workspaceRoot = process.cwd(), env = proc
 export function loadBundledSkills() {
   const rootSkillsDir = path.resolve(pluginDir, '../../skills');
   try {
+    const rootStat = assertNotSymlinkIfExists(rootSkillsDir, 'skills directory');
+    if (!rootStat || !rootStat.isDirectory()) return [];
     return fs
       .readdirSync(rootSkillsDir, { withFileTypes: true })
-      .filter((ent) => ent.isDirectory())
+      .filter((ent) => ent.isDirectory() && !ent.isSymbolicLink())
       .map((ent) => {
         const skillPath = path.join(rootSkillsDir, ent.name, 'SKILL.md');
-        if (!fs.existsSync(skillPath)) return null;
-        const raw = fs.readFileSync(skillPath, 'utf8');
+        let raw;
+        try {
+          raw = readBoundedFileIfExistsNoFollow(
+            skillPath,
+            DEFAULT_MAX_CONFIG_BYTES,
+            'bundled skill'
+          );
+        } catch {
+          return null;
+        }
+        if (raw === null) return null;
         return {
           id: ent.name,
           name: ent.name,

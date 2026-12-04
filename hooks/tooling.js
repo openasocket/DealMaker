@@ -6,12 +6,21 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const {
+  DEFAULT_MAX_CONFIG_BYTES,
+  isPlainObject,
+  assertNotSymlinkIfExists,
+  readBoundedRegularFileNoFollow,
+  readJsonObjectNoFollow,
+  writeJsonAtomic,
+} = require('../lib/fs-safe');
 
 const VALID_TOOLING_MODES = new Set(['auto', 'enabled', 'disabled']);
 const CONTROL_CHAR_RE = /[\r\n\0]/;
 const MAX_PROMPT_BYTES = 64 * 1024;
-
-let atomicNonce = 0;
+const MAX_JSON_BYTES = DEFAULT_MAX_CONFIG_BYTES;
+const WINDOWS_SAFE_PATHEXT_LIST = ['.EXE', '.COM', '.CMD', '.BAT'];
+const WINDOWS_SAFE_PATHEXT_SET = new Set(WINDOWS_SAFE_PATHEXT_LIST);
 
 function normalizeToolingMode(raw, flagName = 'tooling mode', opts = {}) {
   const allowEmpty = opts.allowEmpty !== false;
@@ -68,7 +77,13 @@ function findBinaryOnPath(name, env = process.env, platform = process.platform) 
   }
 
   const effectiveEnv = env && typeof env === 'object' ? env : process.env;
-  const pathValue = effectiveEnv.PATH || effectiveEnv.Path || '';
+  let pathValue = '';
+  if (platform === 'win32') {
+    const pathKey = Object.keys(effectiveEnv).find((k) => k.toUpperCase() === 'PATH');
+    pathValue = pathKey ? effectiveEnv[pathKey] : '';
+  } else {
+    pathValue = effectiveEnv.PATH || effectiveEnv.Path || '';
+  }
   if (!pathValue) return null;
 
   const delimiter = platform === 'win32' ? ';' : ':';
@@ -79,26 +94,39 @@ function findBinaryOnPath(name, env = process.env, platform = process.platform) 
 
   let exts = [''];
   if (platform === 'win32') {
-    const rawExt = String(effectiveEnv.PATHEXT || '.EXE;.CMD;.BAT;.COM')
-      .split(';')
-      .map((e) => e.trim())
-      .filter(Boolean);
-    const hasExt = /\.[A-Za-z0-9]+$/.test(bin);
-    if (hasExt) {
+    const extMatch = bin.match(/(\.[A-Za-z0-9]+)$/);
+    if (extMatch) {
+      if (!WINDOWS_SAFE_PATHEXT_SET.has(extMatch[1].toUpperCase())) {
+        return null;
+      }
       exts = [''];
     } else {
-      const sorted = rawExt.slice().sort((a, b) => {
-        const rank = (x) => {
-          const u = x.toUpperCase();
-          if (u === '.EXE') return 0;
-          if (u === '.COM') return 1;
-          if (u === '.CMD') return 2;
-          if (u === '.BAT') return 3;
-          return 4;
-        };
-        return rank(a) - rank(b);
-      });
-      exts = ['', ...sorted];
+      const pathextKey = Object.keys(effectiveEnv).find((k) => k.toUpperCase() === 'PATHEXT');
+      const rawExt = String((pathextKey ? effectiveEnv[pathextKey] : '') || WINDOWS_SAFE_PATHEXT_LIST.join(';'))
+        .split(';')
+        .map((e) => e.trim())
+        .filter(Boolean)
+        .map((e) => (e.startsWith('.') ? e.toUpperCase() : `.${e.toUpperCase()}`))
+        .filter((e) => WINDOWS_SAFE_PATHEXT_SET.has(e));
+
+      const uniqueAllowed = Array.from(new Set(rawExt));
+      const baseExts = uniqueAllowed.length > 0 ? uniqueAllowed : WINDOWS_SAFE_PATHEXT_LIST;
+      const rank = (u) => {
+        if (u === '.EXE') return 0;
+        if (u === '.COM') return 1;
+        if (u === '.CMD') return 2;
+        if (u === '.BAT') return 3;
+        return 4;
+      };
+      const sorted = baseExts.slice().sort((a, b) => rank(a) - rank(b));
+      exts = [];
+      for (const ext of sorted) {
+        exts.push(ext);
+        const lower = ext.toLowerCase();
+        if (lower !== ext) {
+          exts.push(lower);
+        }
+      }
     }
   }
 
@@ -164,25 +192,15 @@ function crewRegistryPath(homeDir, env = process.env) {
 }
 
 function readJsonObjectSafe(filePath) {
-  if (!isRegularNonSymlinkFile(filePath)) return {};
   try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    return readJsonObjectNoFollow(filePath, {
+      maxBytes: MAX_JSON_BYTES,
+      label: 'tooling JSON config',
+      allowMissing: true,
+      fallback: {},
+    });
   } catch {
     return {};
-  }
-}
-
-function assertNotSymlinkIfExists(targetPath, label) {
-  let st;
-  try {
-    st = fs.lstatSync(targetPath);
-  } catch (err) {
-    if (err && err.code === 'ENOENT') return;
-    throw err;
-  }
-  if (st.isSymbolicLink()) {
-    throw new Error(`Refusing symlink for ${label}: ${targetPath}`);
   }
 }
 
@@ -294,7 +312,25 @@ function persistToolingConfig({ homeDir, env = process.env, tooling, dryRun = fa
   const configPath = path.join(dealmakerDir, 'config.json');
 
   const resolved = tooling || resolveToolingPolicy({ homeDir: home, env: effectiveEnv });
-  const existing = readJsonObjectSafe(configPath);
+  assertNotSymlinkIfExists(crewDir, 'crew config dir');
+  assertNotSymlinkIfExists(agentsDir, 'agents config dir');
+  assertNotSymlinkIfExists(dealmakerDir, 'dealmaker config dir');
+  const existing = readJsonObjectNoFollow(configPath, {
+    maxBytes: MAX_JSON_BYTES,
+    label: 'tooling config',
+    allowMissing: true,
+    fallback: {},
+  });
+  if (existing.tooling !== undefined && !isPlainObject(existing.tooling)) {
+    const kind = existing.tooling === null
+      ? 'null'
+      : Array.isArray(existing.tooling)
+        ? 'array'
+        : typeof existing.tooling;
+    throw new Error(
+      `Expected JSON object for tooling in tooling config (${configPath}), got ${kind}`
+    );
+  }
   const persistedTooling = {
     sloptimize: normalizeToolingMode(resolved.sloptimize, 'sloptimize', { allowEmpty: false }),
     graphNavigation: normalizeToolingMode(resolved.graphNavigation, 'graphNavigation', { allowEmpty: false }),
@@ -311,12 +347,16 @@ function persistToolingConfig({ homeDir, env = process.env, tooling, dryRun = fa
 
     const nextConfig = {
       ...existing,
-      tooling: persistedTooling,
+      tooling: {
+        ...(existing.tooling || {}),
+        ...persistedTooling,
+      },
     };
-    fs.mkdirSync(dealmakerDir, { recursive: true });
-    const tmp = `${configPath}.${process.pid}.${Date.now()}-${++atomicNonce}.tmp`;
-    fs.writeFileSync(tmp, `${JSON.stringify(nextConfig, null, 2)}\n`, 'utf8');
-    fs.renameSync(tmp, configPath);
+    writeJsonAtomic(configPath, nextConfig, {
+      mode: 0o600,
+      ensureDir: true,
+      label: 'dealmaker config.json',
+    });
   }
 
   return {
@@ -432,7 +472,7 @@ function loadToolingPrompt(kind, runtimeOrOptions = {}) {
   if (!verified) return null;
 
   try {
-    const content = fs.readFileSync(verified, 'utf8');
+    const content = readBoundedRegularFileNoFollow(verified, MAX_PROMPT_BYTES, `${normalizedKind} prompt`);
     return {
       kind: normalizedKind,
       path: verified,

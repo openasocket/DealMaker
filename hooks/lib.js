@@ -9,6 +9,13 @@ const os = require('os');
 const path = require('path');
 const { createHash } = require('crypto');
 const {
+  DEFAULT_MAX_CONFIG_BYTES,
+  isPlainObject,
+  assertNotSymlinkIfExists,
+  readBoundedFileIfExistsNoFollow,
+  writeFileAtomic,
+} = require('../lib/fs-safe');
+const {
   CREW_PIPELINE_ORDER,
   CORE_PERSONA_PRIORITIES,
   CREW_STORE_FILES,
@@ -33,8 +40,6 @@ const DEFAULT_LEVEL = 'full';
 const PERSONAS = ['quinn', 'quincy'];
 const DEFAULT_PERSONA = 'quinn';
 const MAX_INPUT = 4 * 1024 * 1024;
-
-let atomicNonce = 0;
 
 function normalizeLevel(value) {
   const v = String(value || '').trim().toLowerCase();
@@ -75,7 +80,14 @@ function agentConfigPath(env = process.env) {
 
 function readAgentConfig(env = process.env) {
   try {
-    return JSON.parse(fs.readFileSync(agentConfigPath(env), 'utf8'));
+    const raw = readBoundedFileIfExistsNoFollow(
+      agentConfigPath(env),
+      DEFAULT_MAX_CONFIG_BYTES,
+      'agent config'
+    );
+    if (raw === null) return {};
+    const parsed = JSON.parse(raw);
+    return isPlainObject(parsed) ? parsed : {};
   } catch {
     return {};
   }
@@ -113,17 +125,22 @@ function personaStatePath(sessionId, env = process.env) {
 }
 
 function writeAtomic(filePath, content) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-  const tmpFile = `${filePath}.${process.pid}.${Date.now()}-${++atomicNonce}.tmp`;
-  fs.writeFileSync(tmpFile, content, { mode: 0o600 });
-  fs.renameSync(tmpFile, filePath);
+  const dir = path.dirname(filePath);
+  assertNotSymlinkIfExists(dir, 'dealmaker state parent directory');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileAtomic(filePath, content, {
+    mode: 0o600,
+    ensureDir: false,
+    label: 'dealmaker state',
+  });
 }
 
 function readLevel(sessionId, env = process.env) {
   const file = statePath(sessionId, env);
   if (file) {
     try {
-      const value = normalizeLevel(fs.readFileSync(file, 'utf8'));
+      const raw = readBoundedFileIfExistsNoFollow(file, 4096, 'level state');
+      const value = raw !== null ? normalizeLevel(raw) : null;
       if (value) return value;
     } catch {
       // No state written yet
@@ -150,7 +167,8 @@ function readPersona(sessionId, env = process.env) {
   const file = personaStatePath(sessionId, env);
   if (file) {
     try {
-      const value = normalizePersona(fs.readFileSync(file, 'utf8'));
+      const raw = readBoundedFileIfExistsNoFollow(file, 4096, 'persona state');
+      const value = raw !== null ? normalizePersona(raw) : null;
       if (value) return value;
     } catch {
       // No persona state written yet
@@ -182,7 +200,11 @@ function recordGuardBlock(sessionId, kind, cwd = process.cwd(), env = process.en
     const file = guardStatsPath(env);
     let data = { total: 0, sessions: {}, projects: {} };
     try {
-      data = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const raw = readBoundedFileIfExistsNoFollow(file, DEFAULT_MAX_CONFIG_BYTES, 'guard stats');
+      if (raw !== null) {
+        const parsed = JSON.parse(raw);
+        if (isPlainObject(parsed)) data = parsed;
+      }
     } catch {
       // Fresh stats store
     }
@@ -207,7 +229,14 @@ function recordGuardBlock(sessionId, kind, cwd = process.cwd(), env = process.en
 
 function readGuardStats(env = process.env) {
   try {
-    return JSON.parse(fs.readFileSync(guardStatsPath(env), 'utf8'));
+    const raw = readBoundedFileIfExistsNoFollow(
+      guardStatsPath(env),
+      DEFAULT_MAX_CONFIG_BYTES,
+      'guard stats'
+    );
+    if (raw === null) return { total: 0, sessions: {}, projects: {} };
+    const parsed = JSON.parse(raw);
+    return isPlainObject(parsed) ? parsed : { total: 0, sessions: {}, projects: {} };
   } catch {
     return { total: 0, sessions: {}, projects: {} };
   }
@@ -291,13 +320,25 @@ function rules(level = DEFAULT_LEVEL, persona = DEFAULT_PERSONA) {
   const normalizedLevel = normalizeLevel(level) || DEFAULT_LEVEL;
   let body = '';
   try {
-    body = fs.readFileSync(SKILL_PATH, 'utf8').replace(/^---[\s\S]*?---\s*/, '');
-  } catch {
-    try {
-      body = fs.readFileSync(AGENTS_PATH, 'utf8');
-    } catch {
-      body = FALLBACK_PITCH;
+    const skillRaw = readBoundedFileIfExistsNoFollow(SKILL_PATH, DEFAULT_MAX_CONFIG_BYTES, 'SKILL.md');
+    if (skillRaw !== null) {
+      body = skillRaw.replace(/^---[\s\S]*?---\s*/, '');
     }
+  } catch {
+    // Fall through to AGENTS.md
+  }
+  if (!body) {
+    try {
+      const agentsRaw = readBoundedFileIfExistsNoFollow(AGENTS_PATH, DEFAULT_MAX_CONFIG_BYTES, 'AGENTS.md');
+      if (agentsRaw !== null) {
+        body = agentsRaw;
+      }
+    } catch {
+      // Fall through to FALLBACK_PITCH
+    }
+  }
+  if (!body) {
+    body = FALLBACK_PITCH;
   }
   const label = personaLabel(persona);
   return (

@@ -8,10 +8,10 @@
   <circle cx="256" cy="256" r="200" fill="#0B1120"/>
   <circle cx="256" cy="256" r="194" fill="none" stroke="#FB7185" stroke-width="5"/>
   <circle cx="256" cy="256" r="144" fill="#111A2E" stroke="#F59E0B" stroke-width="3"/>
-  <text font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="700" letter-spacing="2.4" fill="#F8FAFC">
+  <text font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, &apos;Liberation Mono&apos;, &apos;DejaVu Sans Mono&apos;, monospace" font-size="15.5" font-weight="700" letter-spacing="2.4" fill="#F8FAFC">
     <textPath href="#seal-ring-top-quinn-dark" startOffset="50%" text-anchor="middle">ICP-QUALIFIED · VALUE-NOT-SPAM · PIPELINE-TRUTH</textPath>
   </text>
-  <text font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5" font-weight="700" letter-spacing="2.5" fill="#FB7185">
+  <text font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, &apos;Liberation Mono&apos;, &apos;DejaVu Sans Mono&apos;, monospace" font-size="14.5" font-weight="700" letter-spacing="2.5" fill="#FB7185">
     <textPath href="#seal-ring-bot-quinn-dark" startOffset="50%" text-anchor="middle">EXTERNALMESSAGE CONFIRM-ALWAYS · QUOTA QUINN · CREW✦</textPath>
   </text>
   <text x="234" y="286" text-anchor="middle" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="148" font-weight="700" fill="#14B8A6">C</text>

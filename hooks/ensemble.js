@@ -9,6 +9,11 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const {
+  DEFAULT_MAX_CONFIG_BYTES,
+  isPlainObject,
+  readBoundedRegularFileNoFollow: readBoundedRegularFileSafe,
+} = require('../lib/fs-safe');
 
 const SUPPORTED_ENSEMBLE_HARNESSES = [
   'claude',
@@ -571,15 +576,18 @@ function detectCrewEnsemble(selfId = 'dealmaker', cwd = process.cwd(), env = pro
   let claudeEnabled = null;
   if (shouldScan('claude')) {
     const claudeSettingsPath = path.join(claudeRoot, 'settings.json');
-    if (fs.existsSync(claudeSettingsPath)) {
-      try {
-        const settings = JSON.parse(fs.readFileSync(claudeSettingsPath, 'utf8'));
-        if (settings && settings.enabledPlugins && typeof settings.enabledPlugins === 'object') {
-          claudeEnabled = settings.enabledPlugins;
-        }
-      } catch {
-        // Ignore malformed settings.json
+    try {
+      const rawSettings = readBoundedRegularFileSafe(
+        claudeSettingsPath,
+        DEFAULT_MAX_CONFIG_BYTES,
+        'Claude settings.json'
+      );
+      const settings = JSON.parse(rawSettings);
+      if (isPlainObject(settings) && isPlainObject(settings.enabledPlugins)) {
+        claudeEnabled = settings.enabledPlugins;
       }
+    } catch {
+      // Ignore missing, symlinked, oversized, or malformed settings.json
     }
   }
 

@@ -16,5 +16,5 @@
   <circle cx="412" cy="100" r="24" fill="#E11D48"/>
   <path d="M 412.0,86.0 L 415.2,96.8 L 426.0,100.0 L 415.2,103.2 L 412.0,114.0 L 408.8,103.2 L 398.0,100.0 L 408.8,96.8 Z" fill="#FFFFFF"/>
   <text x="256" y="388" text-anchor="middle" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="38" font-weight="700" letter-spacing="4" fill="#111827">DEALMAKER</text>
-  <text x="256" y="424" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" font-weight="600" letter-spacing="2.5" fill="#4B5563">QUOTA QUINN · CREW✦</text>
+  <text x="256" y="424" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, &apos;Liberation Mono&apos;, &apos;DejaVu Sans Mono&apos;, monospace" font-size="15" font-weight="600" letter-spacing="2.5" fill="#4B5563">QUOTA QUINN · CREW✦</text>
 </svg>

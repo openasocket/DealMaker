@@ -18,18 +18,26 @@ const REQUIRED_FILES = [
   // Top-level docs & metadata
   'AGENTS.md',
   'README.md',
+  'INSTALL.md',
   'SPEC.md',
   'CREW_PROTOCOL.md',
   'LICENSE',
   'package.json',
   'crew-persona.json',
   'favicon.ico',
-  // 8-harness manifests & adapters
+  // CI workflow
+  '.github/workflows/ci.yml',
+  // Shared libraries
+  'lib/fs-safe.js',
+  // 9-harness manifests & adapters
   'plugin.json',
   'gemini-extension.json',
   '.claude-plugin/plugin.json',
   '.claude-plugin/marketplace.json',
   '.codex-plugin/plugin.json',
+  '.cursor-plugin/plugin.json',
+  '.cursor-plugin/marketplace.json',
+  'rules/dealmaker.mdc',
   '.github/plugin/plugin.json',
   '.github/copilot-instructions.md',
   '.grok-plugin/marketplace.json',
@@ -38,6 +46,8 @@ const REQUIRED_FILES = [
   '.opencode/plugins/dealmaker.mjs',
   // Hooks
   'hooks/claude-hooks.json',
+  'hooks/cursor-hooks.json',
+  'hooks/cursor-adapter.js',
   'hooks/ensemble.js',
   'hooks/lib.js',
   'hooks/memory.js',
@@ -61,6 +71,9 @@ const REQUIRED_FILES = [
   '.crew/universe-links.json',
   '.crew/sparks.example.yaml',
   // Scripts
+  'scripts/antigravity-mode.js',
+  'scripts/codex-config.js',
+  'scripts/cursor-sync.js',
   'scripts/install-all.js',
   'scripts/build-assets.js',
 ];
@@ -287,8 +300,9 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
     }
   });
 
-  it('enforces shared description pitch parity across all 10 manifests and README.md', () => {
-    assert.equal(readRepoJson('package.json').description, SHARED_PITCH);
+  it('enforces shared description pitch and version parity across all manifests (including Cursor) and README.md', () => {
+    const pkg = readRepoJson('package.json');
+    assert.equal(pkg.description, SHARED_PITCH);
     assert.equal(readRepoJson('plugin.json').description, SHARED_PITCH);
     assert.equal(readRepoJson('gemini-extension.json').description, SHARED_PITCH);
     assert.equal(readRepoJson('.claude-plugin/plugin.json').description, SHARED_PITCH);
@@ -300,8 +314,168 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
     assert.equal(readRepoJson('.grok-plugin/marketplace.json').plugins[0].description, SHARED_PITCH);
     assert.equal(readRepoJson('pi-extension/package.json').description, SHARED_PITCH);
 
+    const cursorPlugin = readRepoJson('.cursor-plugin/plugin.json');
+    assert.equal(cursorPlugin.description, SHARED_PITCH);
+    assert.equal(cursorPlugin.version, pkg.version);
+
+    const cursorMkt = readRepoJson('.cursor-plugin/marketplace.json');
+    assert.equal(cursorMkt.metadata.description, SHARED_PITCH);
+    assert.equal(cursorMkt.metadata.version, pkg.version);
+    assert.equal(cursorMkt.plugins[0].description, SHARED_PITCH);
+
     const readme = readRepoFile('README.md');
     assert.ok(readme.includes(SHARED_PITCH), 'README.md must include the exact shared description pitch');
+  });
+
+  it('enforces XML well-formedness, cross-platform monospace fallbacks, and XML escaping across all assets/*.svg', () => {
+    const { escapeXml, assertValidSvgXml, MONO_FONT } = require(
+      path.join(REPO_ROOT, 'scripts', 'build-assets.js')
+    );
+
+    assert.equal(
+      escapeXml(`<tag attr="a&b" note='x>y'>`),
+      '&lt;tag attr=&quot;a&amp;b&quot; note=&apos;x&gt;y&apos;&gt;'
+    );
+    assert.ok(MONO_FONT.includes('Consolas'));
+    assert.ok(MONO_FONT.includes('Liberation Mono'));
+    assert.ok(MONO_FONT.includes('DejaVu Sans Mono'));
+
+    // Unit-test hostile XML rejections
+    assert.throws(
+      () => assertValidSvgXml('<svg><text>Sales & Revenue</text></svg>', 'bad-amp-text'),
+      /unescaped '&'/
+    );
+    assert.throws(
+      () => assertValidSvgXml('<svg aria-label="Sales & Revenue"></svg>', 'bad-amp-attr'),
+      /unescaped '&'/
+    );
+    assert.throws(
+      () => assertValidSvgXml('<svg><text>&nbsp;</text></svg>', 'bad-entity'),
+      /unescaped '&'/
+    );
+    assert.throws(
+      () => assertValidSvgXml('<svg><text>a < b</text></svg>', 'bad-lt-text'),
+      /invalid tag name/
+    );
+    assert.throws(
+      () => assertValidSvgXml('<svg aria-label="a < b"></svg>', 'bad-lt-attr'),
+      /unescaped '<'/
+    );
+    assert.throws(
+      () => assertValidSvgXml('<svg><!-- bad -- comment --></svg>', 'bad-comment'),
+      /illegal '--' inside XML comment/
+    );
+    assert.throws(
+      () => assertValidSvgXml('<svg><!-- trailing hyphen ---></svg>', 'bad-comment-end'),
+      /illegal '--' inside XML comment/
+    );
+    assert.throws(
+      () => assertValidSvgXml('<svg><g><rect/></svg>', 'unbalanced'),
+      /mismatched closing tag/
+    );
+    assert.equal(
+      assertValidSvgXml('<svg><!-- clean comment --><text>A &amp; B &lt; C &#x2726;</text></svg>', 'good'),
+      true
+    );
+
+    // Dynamically enumerate every assets/*.svg file on disk
+    const svgFiles = fs
+      .readdirSync(path.join(REPO_ROOT, 'assets'))
+      .filter((name) => name.endsWith('.svg'))
+      .sort()
+      .map((name) => `assets/${name}`);
+
+    assert.ok(
+      svgFiles.length >= REQUIRED_SVGS.length,
+      `Expected at least ${REQUIRED_SVGS.length} SVGs in assets/, found ${svgFiles.length}`
+    );
+    for (const reqSvg of REQUIRED_SVGS) {
+      assert.ok(svgFiles.includes(reqSvg), `Missing required SVG in assets/: ${reqSvg}`);
+    }
+
+    for (const rel of svgFiles) {
+      const content = readRepoFile(rel);
+      assert.equal(assertValidSvgXml(content, rel), true, `XML validation failed for ${rel}`);
+      assert.ok(content.includes('Consolas'), `${rel} missing Windows Consolas monospace fallback`);
+      assert.ok(content.includes('Liberation Mono'), `${rel} missing Linux Liberation Mono fallback`);
+      assert.ok(content.includes('DejaVu Sans Mono'), `${rel} missing Linux DejaVu Sans Mono fallback`);
+    }
+  });
+
+  it('ships a tight package.json files allowlist, complete 9-harness INSTALL.md, .gitignore flashmob entry, and read-only CI workflow', () => {
+    const pkg = readRepoJson('package.json');
+    assert.ok(Array.isArray(pkg.files) && pkg.files.length > 0, 'package.json must define a files allowlist');
+    assert.ok(pkg.files.includes('lib/'), 'package.json files must include lib/');
+    assert.ok(pkg.files.includes('INSTALL.md'), 'package.json files must include INSTALL.md');
+    assert.ok(pkg.files.includes('assets/*.svg'), 'package.json files must include assets/*.svg');
+    assert.ok(pkg.files.includes('.cursor-plugin/'), 'package.json files must include .cursor-plugin/');
+    assert.ok(pkg.files.includes('scripts/install-all.js'), 'package.json files must include scripts/install-all.js');
+    for (const forbidden of [
+      'test/',
+      '.maestro/',
+      '.crew/flashmob/',
+      '.github/workflows/',
+      'assets/',
+      'assets/icons/',
+      'scripts/build-assets.js',
+      'SPEC.md',
+      'CLAUDE.md',
+      '.neckbeard.json',
+    ]) {
+      assert.equal(
+        pkg.files.includes(forbidden),
+        false,
+        `package.json files must not include ${forbidden}`
+      );
+    }
+    assert.equal(
+      pkg.files.some((entry) => /\.png$/i.test(entry)),
+      false,
+      'package.json files must not include raw PNG files'
+    );
+
+    const installDoc = readRepoFile('INSTALL.md');
+    const localPathRe = /(?:\/Users\/[A-Za-z0-9_-]+|\/home\/[A-Za-z0-9_-]+|[A-Za-z]:\\Users\\[A-Za-z0-9_-]+)/;
+    const legacyBrand = `${'Crew'} ${'Cue'}`.toLowerCase();
+    assert.equal(installDoc.match(localPathRe), null, 'INSTALL.md must not contain local user paths');
+    assert.equal(installDoc.toLowerCase().includes(legacyBrand), false, 'INSTALL.md must not contain legacy branding');
+    for (const harnessId of [
+      'claude',
+      'codex',
+      'grok',
+      'antigravity',
+      'gemini',
+      'copilot',
+      'pi',
+      'opencode',
+      'cursor',
+    ]) {
+      assert.ok(
+        installDoc.includes(`\`${harnessId}\``),
+        `INSTALL.md must document harness ID "${harnessId}"`
+      );
+    }
+    assert.ok(installDoc.includes('Crew Presence Registry'), 'INSTALL.md must document Crew Presence Registry');
+    assert.ok(
+      installDoc.includes('registry/personas/dealmaker.json'),
+      'INSTALL.md must document persona registry path'
+    );
+    assert.ok(installDoc.includes('--mirror-skills'), 'INSTALL.md must document --mirror-skills');
+    assert.ok(installDoc.includes('--antigravity-mode'), 'INSTALL.md must document --antigravity-mode');
+    assert.ok(installDoc.includes('--pull'), 'INSTALL.md must document --pull');
+
+    const ciYml = readRepoFile('.github/workflows/ci.yml');
+    assert.match(ciYml, /permissions:\s*\r?\n\s+contents:\s*read/);
+    assert.equal(/:\s*write\b/.test(ciYml), false, 'ci.yml must stay strictly read-only');
+    assert.ok(ciYml.includes('npm test'), 'ci.yml must run npm test');
+    assert.ok(
+      ciYml.includes('node scripts/install-all.js --dry-run --json'),
+      'ci.yml must run installer dry-run smoke check'
+    );
+    assert.match(ciYml, /node-version:\s*\[18,\s*20,\s*22\]/);
+
+    const gitignore = readRepoFile('.gitignore');
+    assert.ok(gitignore.includes('.crew/flashmob/'), '.gitignore must ignore .crew/flashmob/');
   });
 
   it('contains zero legacy cue branding across tracked sources/docs and zero local filesystem paths across tracked text files', () => {
@@ -337,7 +511,7 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
     }
   });
 
-  it('runs scripts/install-all.js --dry-run --json cleanly with exit 0 and all 8 harnesses', () => {
+  it('runs scripts/install-all.js --dry-run --json cleanly with exit 0 and all 9 harnesses', () => {
     const res = spawnSync(
       process.execPath,
       [path.join(REPO_ROOT, 'scripts', 'install-all.js'), '--dry-run', '--json'],
@@ -364,6 +538,31 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
     assert.ok(
       parsed.registry.descriptorPath.replace(/\\/g, '/').endsWith('/registry/personas/dealmaker.json')
     );
+
+    const textRes = spawnSync(
+      process.execPath,
+      [path.join(REPO_ROOT, 'scripts', 'install-all.js'), '--dry-run'],
+      {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        shell: false,
+      }
+    );
+    assert.equal(textRes.status, 0, `Expected exit 0, got ${textRes.status}: ${textRes.stderr}`);
+    assert.equal(textRes.stdout.includes('undefined (cursor)'), false, 'Must never print "undefined (cursor)"');
+    assert.ok(textRes.stdout.includes('Cursor (cursor):'), 'Must print proper Cursor display label');
+
+    const helpRes = spawnSync(
+      process.execPath,
+      [path.join(REPO_ROOT, 'scripts', 'install-all.js'), '--help'],
+      {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        shell: false,
+      }
+    );
+    assert.equal(helpRes.status, 0);
+    assert.ok(helpRes.stdout.includes('--harness <id[,id...]>'), '--help must document --harness <id[,id...]>');
   });
 
   it('ships repo-root crew-persona.json matching §4.5 locked schema, package version, and actual skills/ directories', () => {
@@ -398,5 +597,11 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
     assert.equal(manifest.memoryNamespace, 'memory/agents/dealmaker');
     assert.equal(manifest.enclaveAware, true);
     assert.equal(manifest.installerScript, 'scripts/install-all.js');
+    assert.deepEqual(manifest.installerTargets, {
+      schemaVersion: 1,
+      flag: '--harness',
+      format: 'csv',
+      harnesses: ['claude', 'codex', 'copilot', 'grok', 'antigravity', 'gemini', 'pi', 'opencode', 'cursor'],
+    });
   });
 });

@@ -29,5 +29,5 @@
   <circle cx="404" cy="108" r="26" fill="#E11D48"/>
   <path d="M 404.0,93.0 L 407.5,104.5 L 419.0,108.0 L 407.5,111.5 L 404.0,123.0 L 400.5,111.5 L 389.0,108.0 L 400.5,104.5 Z" fill="#FFFFFF"/>
   <rect x="128" y="438" width="256" height="36" rx="18" fill="#FBF9F5" stroke="#0F766E" stroke-width="2.5"/>
-  <text x="256" y="461" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700" letter-spacing="2.4" fill="#111827">QUOTA QUINN · C✦</text>
+  <text x="256" y="461" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, &apos;Liberation Mono&apos;, &apos;DejaVu Sans Mono&apos;, monospace" font-size="14" font-weight="700" letter-spacing="2.4" fill="#111827">QUOTA QUINN · C✦</text>
 </svg>

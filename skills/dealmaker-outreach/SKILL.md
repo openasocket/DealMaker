@@ -35,12 +35,18 @@ Use this skill to craft warm introduction forwardables and hyper-personalized, p
 
 ### Mandatory Rejections (Block Immediately)
 
-Refuse to draft or send any message containing:
-- Spray-and-pray mass sequences, scraped/purchased contact list blasts, or volume-over-fit drip cadences.
-- Unresolved merge-tag spam templates (`{{first_name}}`, `{{company}}`, `{{title}}`, `[INSERT_COMPANY]`).
-- Generic AI sales slop (`"just bumping this to the top of your inbox"`, `"circling back"`, `"hope this email finds you well"`, `"quick 15-minute chat"`, `"revolutionize"`, `"game-changing synergy"`).
-- Fake urgency or manufactured scarcity (`"last chance"`, `"final notice"`, `"closing our beta slots tonight"`).
-- Unshipped roadmap promises (`roadmapDoNotPromise`) or unverified compliance certifications (`"SOC2 certified"`, `"CMMC certified"`, `"HIPAA certified"`).
+Enforce both the programmatic scanner and DealMaker's stricter editorial quality bar:
+
+- **Programmatic `detectSpamPatterns` checks (`hooks/ledger.js`):**
+  - Unresolved merge placeholders (`{{first_name}}`, `{{last_name}}`, `{{company}}`, `{{company_name}}`, `{{title}}`, `{{role}}`, `[FIRST_NAME]`, `[COMPANY_NAME]`).
+  - Generic cold openers (`"hope this [email|note] finds you well"`, `"i hope you're/are doing well"`, `"reaching out because i saw your profile"`, `"wanted to quickly introduce myself"`, `"touching base again"`).
+  - Inbox-bump and filler asks (`"[just] bumping this [to the top [of your inbox]]"`, `"pick your brain"` / `"quick N-min chat/call to pick your brain"`).
+  - Manufactured urgency (`"final attempt"`, `"last attempt"`, `"closing your file"`, `"circling back for the Nth time"`, `"act now before"`, `"limited spots left today"`).
+  - Bloated cold first-touch length (`> 250` words).
+- **Stricter DealMaker editorial quality rules:**
+  - Spray-and-pray mass sequences, scraped/purchased contact list blasts, or volume-over-fit drip cadences.
+  - Generic AI sales slop and vague filler (`"circling back"`, `"quick 15-minute chat"`, `"revolutionize"`, `"game-changing synergy"`, `"last chance"`, `"final notice"`, `"closing our beta slots tonight"`), or first-touch drafts exceeding the `<= 110`-word target.
+  - Unshipped roadmap promises (`roadmapDoNotPromise`) or unverified compliance certifications (`"SOC2 certified"`, `"CMMC certified"`, `"HIPAA certified"`).
 
 ## 3. When to Emit `[CREW-PUSHBACK]`
 

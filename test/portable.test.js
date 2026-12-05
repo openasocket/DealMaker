@@ -303,14 +303,31 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
   it('enforces shared description pitch and version parity across all manifests (including Cursor) and README.md', () => {
     const pkg = readRepoJson('package.json');
     assert.equal(pkg.description, SHARED_PITCH);
-    assert.equal(readRepoJson('plugin.json').description, SHARED_PITCH);
-    assert.equal(readRepoJson('gemini-extension.json').description, SHARED_PITCH);
-    assert.equal(readRepoJson('.claude-plugin/plugin.json').description, SHARED_PITCH);
+
+    const rootPlugin = readRepoJson('plugin.json');
+    assert.equal(rootPlugin.description, SHARED_PITCH);
+    assert.equal(rootPlugin.version, pkg.version);
+
+    const geminiExt = readRepoJson('gemini-extension.json');
+    assert.equal(geminiExt.description, SHARED_PITCH);
+    assert.equal(geminiExt.version, pkg.version);
+
+    const claudePlugin = readRepoJson('.claude-plugin/plugin.json');
+    assert.equal(claudePlugin.description, SHARED_PITCH);
+    assert.equal(claudePlugin.version, pkg.version);
+
     const claudeMkt = readRepoJson('.claude-plugin/marketplace.json');
     assert.equal(claudeMkt.description, SHARED_PITCH);
     assert.equal(claudeMkt.plugins[0].description, SHARED_PITCH);
-    assert.equal(readRepoJson('.codex-plugin/plugin.json').description, SHARED_PITCH);
-    assert.equal(readRepoJson('.github/plugin/plugin.json').description, SHARED_PITCH);
+
+    const codexPlugin = readRepoJson('.codex-plugin/plugin.json');
+    assert.equal(codexPlugin.description, SHARED_PITCH);
+    assert.equal(codexPlugin.version, pkg.version);
+
+    const copilotPlugin = readRepoJson('.github/plugin/plugin.json');
+    assert.equal(copilotPlugin.description, SHARED_PITCH);
+    assert.equal(copilotPlugin.version, pkg.version);
+
     assert.equal(readRepoJson('.grok-plugin/marketplace.json').plugins[0].description, SHARED_PITCH);
     assert.equal(readRepoJson('pi-extension/package.json').description, SHARED_PITCH);
 
@@ -323,8 +340,27 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
     assert.equal(cursorMkt.metadata.version, pkg.version);
     assert.equal(cursorMkt.plugins[0].description, SHARED_PITCH);
 
+    const crewPersona = readRepoJson('crew-persona.json');
+    assert.equal(crewPersona.version, pkg.version);
+
+    const installSrc = readRepoFile('scripts/install-all.js');
+    assert.ok(
+      installSrc.includes(`return '${pkg.version}';`),
+      `scripts/install-all.js fallback version must match package.json (${pkg.version})`
+    );
+
+    const spec = readRepoFile('SPEC.md');
+    assert.ok(
+      spec.includes(`"version": "${pkg.version}"`),
+      `SPEC.md must reference package.json version (${pkg.version})`
+    );
+
     const readme = readRepoFile('README.md');
     assert.ok(readme.includes(SHARED_PITCH), 'README.md must include the exact shared description pitch');
+    assert.ok(
+      readme.includes(`version-v${pkg.version}%20`),
+      `README.md version badge must match package.json (${pkg.version})`
+    );
   });
 
   it('enforces XML well-formedness, cross-platform monospace fallbacks, and XML escaping across all assets/*.svg', () => {

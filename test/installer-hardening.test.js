@@ -723,13 +723,19 @@ describe('DealMaker Installer Hardening Regressions (Classes 1, 2, 4, 5, 6, 7 & 
         fs.mkdirSync(repoDir, { recursive: true });
         const gitEnv = {
           ...process.env,
+          GIT_CONFIG_GLOBAL: os.devNull,
+          GIT_CONFIG_NOSYSTEM: '1',
           GIT_AUTHOR_NAME: 'Test',
           GIT_AUTHOR_EMAIL: 'test@example.com',
           GIT_COMMITTER_NAME: 'Test',
           GIT_COMMITTER_EMAIL: 'test@example.com',
         };
         const runGit = (args) => {
-          const r = spawnSync('git', ['-C', repoDir, ...args], { env: gitEnv, encoding: 'utf8', shell: false });
+          const r = spawnSync(
+            'git',
+            ['-C', repoDir, '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args],
+            { env: gitEnv, encoding: 'utf8', shell: false }
+          );
           assert.equal(r.status, 0, `git ${args.join(' ')} failed: ${r.stderr}`);
           return r;
         };
@@ -737,7 +743,7 @@ describe('DealMaker Installer Hardening Regressions (Classes 1, 2, 4, 5, 6, 7 & 
         runGit(['init', '-b', 'feature/test']);
         fs.writeFileSync(path.join(repoDir, 'README.md'), 'hello\n', 'utf8');
         runGit(['add', 'README.md']);
-        runGit(['commit', '-m', 'init']);
+        runGit(['commit', '--no-gpg-sign', '-m', 'init']);
 
         // 1. Clean non-main branch -> skipped with not-on-main-branch
         const nonMainRes = installer.maybePullRepo({

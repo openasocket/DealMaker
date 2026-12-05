@@ -22,7 +22,7 @@ DealMaker/
 ├── LICENSE                              # MIT License (copyright DealMaker contributors)
 ├── README.md                            # Product overview, 3 gates, 9-harness install guide & Crew Universe integration
 ├── SPEC.md                              # This engineering specification
-├── package.json                         # Zero-dependency Node >=18 package ("name": "dealmaker", "version": "0.1.8", bin.dealmaker-sync)
+├── package.json                         # Zero-dependency Node >=18 package ("name": "dealmaker", "version": "0.1.9", bin.dealmaker-sync)
 ├── crew-persona.json                    # §4.5 Crew Presence Registry descriptor (pipelinePriority: 130, 9 installerTargets)
 ├── .gitignore                           # Ignores .crew/flashmob/, /rustygraphify-out/, .sloptimize/ & temp artifacts
 ├── favicon.ico                          # Root multi-size ICO synced with assets/favicon.ico

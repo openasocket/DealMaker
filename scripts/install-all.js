@@ -972,7 +972,7 @@ function readPackageVersion(repoRoot) {
   } catch {
     // Fallback below
   }
-  return '0.1.8';
+  return '0.1.9';
 }
 
 function syncBundleToDir(repoRoot, destDir, dryRun = false, boundaryDir = null) {

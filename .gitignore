@@ -11,3 +11,5 @@ coverage/
 rustygraphify-out/
 .maestro/
 .crew/flashmob/
+.local/
+

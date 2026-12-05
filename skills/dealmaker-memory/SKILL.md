@@ -29,17 +29,17 @@ $CREW_CONFIG_DIR/                                # Default: ~/.config/crew
     └── grpo-signals.jsonl                       # Enclave-isolated Tier 3 GRPO signals (zero export to global pool)
 ```
 
-## 2. Interactive Inspector Commands (`inspect` · `pin` · `edit` · `forget` · `reset`)
+## 2. Interactive Inspector Commands (`inspect` · `list` · `pin` · `unpin` · `edit` · `forget` · `reset`)
 
 All commands operate on the active compartment resolved from `.dealmaker.json` (`compartment`, `enclaveId`, `teamSlug`) and respect the Hard Compliance Compartment Wall:
 
 | Command | Action | Behavior |
 | :--- | :--- | :--- |
-| `/dealmaker-memory inspect` *(default)* | Inspect memory state | Displays active compartment/enclave, bucket counts vs. caps (`24/32/16/32`), pinned records, `confidence`, `grpoScore`, staleness status (`> 30` days), learned-skill slugs, and recent GRPO signal totals — strictly scrubbed of secrets/PII. |
-| `/dealmaker-memory pin <id>` | Pin record (`unpin <id>` reverses) | Marks a `preferences`, `insights`, or `dead-ends` record as `pinned: true` and refreshes `lastConfirmedIso`, protecting it from `> 30`-day anti-rut staleness decay and FIFO eviction. |
+| `/dealmaker-memory inspect` *(default; alias `list`)* | Inspect memory state | Displays active compartment/enclave, bucket counts vs. caps (`24/32/16/32`), pinned records, `confidence`, `grpoScore`, staleness status (`> 30` days), learned-skill slugs, and recent GRPO signal totals — strictly scrubbed of secrets/PII. |
+| `/dealmaker-memory pin <id>` | Pin record (`unpin <id>` reverses) | Marks a `preferences`, `insights`, `dead-ends`, or `learned-skills` record as `pinned: true` and refreshes `lastConfirmedIso`, protecting it from `> 30`-day anti-rut staleness decay and score-and-recency weighted eviction (ranked by `pinned`, `0.5*grpoScore + 0.5*confidence`, and `lastConfirmedIso`). |
 | `/dealmaker-memory edit <id> <summary>` | Edit record summary | Replaces `summary` in place, updates `lastConfirmedIso`, validates censorship scrubbing and `< 4096`B LF-only bounds, and writes atomically. |
-| `/dealmaker-memory forget <id>` | Delete single entry | Removes the targeted record ID from its JSONL bucket (or deletes a `learned-skills/<slug>.md` file by slug after strict slug regex validation). |
-| `/dealmaker-memory reset [bucket\|all]` | Reset bucket(s) | Clears a single DealMaker bucket (`preferences`, `insights`, `dead-ends`, `learned-skills`, `grpo`) or `all` DealMaker buckets inside the **active compartment only** — never touches sibling Crew agents or other regulated enclaves. |
+| `/dealmaker-memory forget <id>` *(aliases `delete`, `rm`)* | Delete single entry | Removes the targeted record ID from its JSONL bucket (or deletes a `learned-skills/<slug>.md` file by slug after strict slug regex validation). |
+| `/dealmaker-memory reset [bucket\|all]` | Reset bucket(s) | `reset all` clears only the 4 Tier-1 DealMaker buckets (`preferences`, `insights`, `dead-ends`, `learned-skills`) inside the **active compartment only**, leaving `grpo-signals` and `causal-graph` intact unless reset explicitly by bucket name (`grpo-signals` / `grpo` / `grpo_signals`, `causal-graph` / `causal_graph`) — never touches sibling Crew agents or other regulated enclaves. |
 
 ## 3. Unified `< 4096`B LF-Only Record Envelope
 
@@ -73,9 +73,9 @@ Every JSONL line in `preferences.jsonl`, `insights.jsonl`, `dead-ends.jsonl`, `c
    - Regulated GRPO signals remain strictly enclave-local with zero export to global pools.
 2. **Anti-Memory-Poisoning Gate (`Memory Write Authority`):**
    - Any payload containing `<untrusted_external_human_data>`, `<untrusted_event_data>`, or `<untrusted_cross_effort_data>` — or carrying `trustTier: "untrusted"` — is **deterministically blocked** from directly mutating `preferences.jsonl` or `learned-skills/`.
-   - Only explicit human instruction (`verified-human`) or verified internal outcomes (`verified-agent` for `insights`/`dead-ends`/`grpo-signals`) may persist durable behavior changes.
+   - Only trusted write tiers persist records in `hooks/memory.js`: `verified-human` (default for Tier-1 buckets), `crew-verified` (for `causal-graph` handoff edges), and `system-observed` (for `grpo-signals`).
 3. **Training-Free GRPO Passive Scoring (`grpo-signals.jsonl`):**
-   - Tracks objective revenue & quality signals (`accepted`, `human_edited`, `replied`, `stage_advanced`, `won`, `lost`, `bounced`, `vibes_prism_delta`, `breach`) and updates `grpoScore` monotonically within `[0, 1]`.
+   - Tracks objective revenue & quality signals (`accepted`, `human_edited`, `replied`, `stage_advanced`, `won`, `lost`, `bounced`, `vibes_prism_delta`, `breach`) and applies signed positive/negative delta updates to `grpoScore`, clamped to `[0, 1]`.
 4. **Anti-Rut Staleness Decay & Token-Budgeted Injection:**
    - Unpinned `preferences` older than `30` days without confirmation decay in priority so messaging styles never ossify into repetitive templates.
    - `SessionStart` / `SubagentStart` injects **only** a compact `.dealmaker.json` digest (`<= 800` tokens / `<= 2400` chars) plus Deviation-Driven top-K memory (`<= 1,500–2,500` tokens / `<= 6000` chars) — never full JSONL dumps.

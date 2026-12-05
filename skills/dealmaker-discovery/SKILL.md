@@ -45,7 +45,7 @@ DealMaker is the **sole writer** of `.dealmaker.json`. When a real buyer objecti
 {
   "id": "OBJ-02",
   "objection": "Can we enforce outbound approval gates across multiple AI coding CLIs?",
-  "truthfulCounter": "Yes — shipped PreToolUse guard and 8-harness adapters lock ExternalMessage sends to Draft-Only until explicit human confirmation.",
+  "truthfulCounter": "Yes — shipped PreToolUse guard and 9-harness adapters lock ExternalMessage sends to Draft-Only until explicit human confirmation.",
   "proofSource": "shipped:hooks/guard.js+scripts/install-all.js"
 }
 ```
@@ -64,7 +64,7 @@ When a **qualified (`icpScore >= 70`)** prospect surfaces a genuine unmet produc
 3. Append a strictly censored, **single-line LF-only (`\n`, never `\r\n`) JSON record strictly `< 4096` UTF-8 bytes** to `.rainmaker-inbox.jsonl` for `RainMaker` (`Value Val`) `ValueScore` triage:
 
 ```json
-{"id":"DM-GAP-01","from":"dealmaker","persona":"Quota Quinn","kind":"prospect-gap","severity":"high","accountSlug":"acct-devtools-series-b-01","icpScore":88,"estimatedAcvUsd":48000,"summary":"Qualified 140-seat platform team requested read-only SAML audit export before annual rollout","createdAtIso":"2026-11-23T12:00:00Z"}
+{"id":"RM-DM-01","from":"dealmaker","persona":"Quota Quinn","kind":"prospect-gap","summary":"Qualified 140-seat platform team requested read-only SAML audit export before annual rollout","accountSlug":"acct-devtools-series-b-01","segment":"B2B engineering-led SaaS (50-500 seats)","dealId":"DEAL-01","icpScore":88,"evidence":"Verified during discovery call with VP Engineering","createdAtIso":"2026-11-23T12:00:00Z"}
 ```
 
 Allowed `kind` values: `"prospect-gap"`, `"deal-blocker"`, `"packaging-signal"`.

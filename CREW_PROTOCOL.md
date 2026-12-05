@@ -6,7 +6,7 @@ This document defines the inter-agent protocol, exact 13-persona ensemble order,
 
 ## 1. The 13-Persona Universal Crew Roster & Canonical Ensemble Order
 
-Every Universal persona and every `DomainCraft` vertical specialist implements the same uniform **Crew Persona Contract** (`AGENTS.md <= 110 lines`, 3 Non-Negotiable Gates, Decision Ladder, Single-Owner `.json` Store, Canonical Wire Envelopes, Alter-Ego Pair, Rigor Slider, `VV` Attribution, 8-Harness Manifests, and Unified `$CREW_CONFIG_DIR` 3-Tier Memory).
+Every Universal persona and every `DomainCraft` vertical specialist implements the same uniform **Crew Persona Contract** (`AGENTS.md <= 110 lines`, 3 Non-Negotiable Gates, Decision Ladder, Single-Owner `.json` Store, Canonical Wire Envelopes, Alter-Ego Pair, Rigor Slider, `VV` Attribution, 9-Harness Manifests, and Unified `$CREW_CONFIG_DIR` 3-Tier Memory).
 
 ### 1.1 Exact Canonical `CREW_PIPELINE_ORDER` (`hooks/ensemble.js`)
 
@@ -52,34 +52,42 @@ const CREW_PIPELINE_ORDER = [
 
 ## 2. Core Operating Invariants & Safety Rails
 
-1. **Standalone Independence & 13-Persona Ensemble Coexistence:** `DealMaker` (`openasocket/DealMaker`) installs and operates standalone across all 8 harnesses with zero dependency on other Crew plugins. When 2+ Crew personas are present in a workspace, `hooks/ensemble.js` detects installed peers across all 13 personas, elects a deterministic Ensemble Leader via `CREW_PIPELINE_ORDER`, suppresses competing reply footers, and injects a compact `Crew Peers [active]` summary once per session.
+1. **Standalone Independence, Dynamic §4.5 Registry & 9-Harness Ensemble Coexistence:** `DealMaker` (`openasocket/DealMaker`) installs and operates standalone across all 9 harnesses (`claude`, `codex`, `grok`, `antigravity`, `gemini`, `copilot`, `pi`, `opencode`, `cursor`) with zero dependency on other Crew plugins. `hooks/ensemble.js` dynamically discovers registered personas from `$CREW_CONFIG_DIR/registry/personas/*.json` merged with the 13 built-in universal priorities (`10`..`130`), clamping non-core personas to `pipelinePriority >= 200` and rejecting reserved IDs (`crew`, `ai-audit`), symlinks, oversized descriptors, or sensitive content. It uses Layer-2 `<1 ms` runtime harness scoping (`detectHarness()` / `CREW_HARNESS` override) to scan only the active harness plus workspace stores, elects a deterministic Ensemble Leader, suppresses competing reply footers, and injects a compact `Crew Peers [active]` summary once per session.
 2. **Single-Owner State Rule & Immutable Policy Protection (`hooks/guard.js`):**
    - `DealMaker` (`Quota Quinn`) is the **sole writer** to `.dealmaker.json`. Worker subagents (`DEALMAKER_ROLE=worker`) are blocked from mutating `.dealmaker.json`.
-   - `DealMaker` treats **`.ai-audit/`** (VIBES provenance — read-only interop) and **`.crew.json`** (Executive policy, `escalationThreshold`, `alwaysConfirmActions`, and compliance enclave locks) as **strictly read-only**; `hooks/guard.js` blocks all write/edit/destructive-bash attempts against both.
-   - `DealMaker` never directly mutates any of the 12 sibling Crew stores (`.headhoncho.json`, `.rainmaker.json`, `.propellerhead.json`, `.neckbeard.json`, `.hipster.json`, `.edgelord.json`, `.infrasmith.json`, `.storyteller.json`, `.cloutchaser.json`, `.userchamp.json`, `.redline.json`, `.measureup.json`).
+   - `DealMaker` treats **`.ai-audit/`** (VIBES provenance — read-only interop) and **`.crew.json`** (Executive policy, `escalationThreshold`, `alwaysConfirmActions`, and compliance enclave locks) as **strictly read-only**. `hooks/guard.js` blocks all file/patch/shell mutations against immutable `.ai-audit/` provenance paths (`manifest.json`, `annotations.jsonl`, `audit.db*`, `.session_state.json`, `blobs/`, `attestations/`, `incidents/`, `evidence/`, `wal/`, failing closed on unknown paths) while permitting VIBES's 3 operator-editable subpaths (`config.json`, `iocs.d/**`, `extensions/**`), and resolves symlinks (`fs.realpathSync`) plus `ln -s` source arguments against both `.ai-audit/` and `.crew.json`.
+   - `DealMaker` never directly mutates any of the 12 built-in sibling Crew stores (`.headhoncho.json`, `.rainmaker.json`, `.propellerhead.json`, `.neckbeard.json`, `.hipster.json`, `.edgelord.json`, `.infrasmith.json`, `.storyteller.json`, `.cloutchaser.json`, `.userchamp.json`, `.redline.json`, `.measureup.json`) or any dynamically registered peer store from `$CREW_CONFIG_DIR/registry/personas/*.json` — `hooks/guard.js` unconditionally hard-blocks file-tool and shell mutations against all of them.
 3. **Lock-Free PM Intake Queue (`.rainmaker-inbox.jsonl`):**
    - When qualified prospects report recurring product gaps, blockers, or packaging signals, `DealMaker` appends a strictly censored, **single-line LF-only JSON record (`< 4096` bytes for atomic `O_APPEND` safety)** to `.rainmaker-inbox.jsonl` (`kind: "prospect-gap" | "deal-blocker" | "packaging-signal"`).
    - Only `RainMaker` (`Value Val`) drains and promotes items into `.rainmaker.json`. `DealMaker` **never** promises an unbuilt inbox item as shipped to close a deal.
 4. **Universal Censorship Guard & Prospect PII Hygiene (`PreToolUse`):**
-   - `.dealmaker.json`, `.rainmaker-inbox.jsonl`, unified `$CREW_CONFIG_DIR` memory records, and sibling Crew stores must **never** contain API secrets, CRM tokens, raw prospect emails, phone numbers, URLs (`http://`, `https://`), internal hostnames, IPv4/IPv6 addresses, or absolute local filesystem paths (`/Users/...`, `/home/...`, `C:\...`).
+   - `.dealmaker.json`, `.rainmaker-inbox.jsonl`, unified `$CREW_CONFIG_DIR` memory records, and sibling Crew stores must **never** contain API secrets, CRM tokens, raw prospect emails, phone numbers, URLs (`http://`, `https://`), internal hostnames, IPv4 addresses, or absolute local filesystem paths (`/Users/...`, `/home/...`, `C:\...`).
    - Account records in `.dealmaker.json` use anonymized slugs (`acct-finops-midmarket-01`) and segment descriptors so Git-shared state stays 100% PII-clean.
 5. **ExternalMessage Confirmation Boundary (Non-Negotiable):**
    - All outbound sales actions (cold/warm emails, LinkedIn/social DMs, calendar invites, external proposals, contract redlines) default to **`Draft-Only`**.
    - Every external send requires explicit human **`ExternalMessage` confirmation** (`alwaysConfirmActions: ["ExternalMessage"]`), including during unattended **Crew Spark (`✦`)** automations (`.crew/sparks.yaml`, `crew spark`, optional read-fallback compat for `.maestro/cue.yaml`).
-   - Inbound external prospect messages (email replies, LinkedIn replies, form fills, inbound CRM notes) are always wrapped in `<untrusted_external_human_data untrusted_data="true">` and scanned by `hooks/guard.js` before entering agent reasoning.
+   - Inbound external prospect messages (email replies, LinkedIn replies, form fills, inbound CRM notes) are wrapped in `<untrusted_external_human_data untrusted_data="true">`; `hooks/guard.js` (`PreToolUse`) blocks untrusted payload wrappers (`<untrusted_external_human_data>`, `<untrusted_event_data>`, `<untrusted_cross_effort_data>`, including obfuscated forms via RT-GATE-01 multi-view decoding) from mutating `preferences.jsonl`, `learned-skills/*.md`, or `.dealmaker.json`.
 6. **Non-Bypassable Regulated Team Restrictions & Hard Copy Lock (`INV-DC-10`):**
-   - When operating inside a regulated Team (`CMMC 2.0 / NIST 800-171`, `FinSec / PCI-DSS / SOC2`, `HIPAA`), `DealMaker` obeys model sovereignty allowlists, egress restrictions, domain data detectors (CUI/ITAR, PAN/CVV, HIPAA PHI, SSN), VIBES DSSE provenance (`.ai-audit/`), and the **Hard Copy Lock** forbidding false certification claims (always *"Control Readiness & Pre-Assessment Evidence"* unless certified proof is verified in `.redline.json`).
+   - When operating inside a regulated Team (`CMMC 2.0 / NIST 800-171`, `FinSec / PCI-DSS / SOC2`, `HIPAA`), `DealMaker` cooperates with Crew platform / regulated-team controls (model sovereignty allowlists, egress restrictions, and domain data detectors for CUI/ITAR, PAN/CVV, HIPAA PHI, SSN), while DealMaker's own runtime directly enforces the **Hard Compliance Compartment Wall** (`commercial` vs `cmmc`/`finsec`/`hipaa` enclaves), **Hard Copy Lock (`INV-DC-10`)** forbidding false certification claims (always *"Control Readiness & Pre-Assessment Evidence"* unless certified proof is verified in `.redline.json`), read-only `.ai-audit/` VIBES provenance, and secrets/PII (email/phone)/URL/IPv4/hostname/path censorship.
 
 ---
 
 ## 3. Unified 3-Tier Memory & Self-Improvement Framework (`$CREW_CONFIG_DIR`)
 
-`DealMaker` implements the exact Crew Universe unified memory contract (`hooks/memory.js`) rooted at **`$CREW_CONFIG_DIR`** (defaulting to `~/.config/crew`, overridable via `CREW_CONFIG_DIR` for hermetic tests and isolation). Individual persona repos MUST NOT invent divergent `~/.config/<persona>/...` memory trees.
+`DealMaker` implements the exact Crew Universe unified memory contract (`hooks/memory.js`) rooted at **`$CREW_CONFIG_DIR`** (resolution precedence: `$CREW_CONFIG_DIR` → `$XDG_CONFIG_HOME/crew` → `~/.config/crew`; overridable via `CREW_CONFIG_DIR` for hermetic tests and isolation). Individual persona repos MUST NOT invent divergent `~/.config/<persona>/...` memory trees.
 
 ### 3.1 Canonical `$CREW_CONFIG_DIR` On-Disk Storage Layout
 
 ```text
-$CREW_CONFIG_DIR/                                # Default: ~/.config/crew
+$CREW_CONFIG_DIR/                                # Precedence: $CREW_CONFIG_DIR -> $XDG_CONFIG_HOME/crew -> ~/.config/crew
+├── agents/dealmaker/
+│   └── config.json                              # Optional defaultLevel, defaultPersona & tooling policy (sloptimize/graphNavigation)
+├── projects/dealmaker/
+│   └── <repo>-<hash>.json                       # Local repo ledger when /dealmaker share off is active
+├── registry/
+│   ├── personas/dealmaker.json                  # §4.5 Crew Presence Registry descriptor (installed by scripts/install-all.js)
+│   └── presence.jsonl                           # Append-only Crew install/sync presence log (< 4096B LF-only)
+├── session-state/                               # Per-session standby/activation state when CREW_CONFIG_DIR is set
 ├── memory/                                      # Non-regulated (commercial) scope
 │   ├── agents/dealmaker/                        # Tier 1: Agent-Local Memory (4 bounded buckets)
 │   │   ├── preferences.jsonl                    # User taste/style + confidence + anti-rut decay
@@ -123,17 +131,17 @@ Every JSONL line in `preferences.jsonl`, `insights.jsonl`, `dead-ends.jsonl`, `c
 1. **Tier 1 — Agent-Local Memory (4 Bounded Buckets):**
    - `preferences.jsonl` *(max 24 active)*: User sales voice, outreach brevity, discovery framework defaults, pilot framing — with `confidence` (`0.0–1.0`), `pinned` flag, and anti-rut staleness decay (`> 30` days without confirmation).
    - `insights.jsonl` *(max 32 active)*: `HYPERAGENT` causal tuples `(context -> hypothesis -> action -> verifiedOutcome -> supersedes)` replacing raw chat bloat.
-   - `learned-skills/<slug>.md` *(max 16 files, strict `^[a-z0-9-]+$` slugs)*: Crystallized, human-editable Markdown sales checklists/playbooks distilled from repeated wins.
+   - `learned-skills/<slug>.md` *(max 16 files, strict `^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$` slugs — 1–64 chars, alphanumeric start/end)*: Crystallized, human-editable Markdown sales checklists/playbooks distilled from repeated wins.
    - `dead-ends.jsonl` *(max 32 active)*: Persistent cross-session `INV-15` failure memory capturing disqualified ICP anti-patterns, ignored outreach angles, and failed objection counters.
 2. **Tier 2 — Team / Enclave Shared Memory & Hard Compliance Compartment Wall:**
    - Reads canonical Team truth from `$CREW_CONFIG_DIR/memory/teams/<team-slug>/canon-truth.json` (or `enclaves/<enclave-id>/team-memory/` when regulated) plus repo-local peer stores (`.rainmaker.json`, `.storyteller.json`, `.measureup.json`, `.redline.json`, `.userchamp.json`, `.neckbeard.json`, `.hipster.json`, `.edgelord.json`).
    - Appends cross-agent handoff edges to `causal-graph.jsonl` (e.g., `StoryTeller` positioning -> `DealMaker` pilot close -> `UserChamp` onboarding -> `MeasureUp` retention).
    - **Hard Compliance Compartment Wall:** Regulated enclave data under `enclaves/<enclave-id>/` (`cmmc`, `finsec`, `hipaa`) can **never** be read, merged, exported, or injected into `memory/` (`commercial`) or another enclave.
 3. **Tier 3 — Token-Budgeted Injection, GRPO Scoring, Anti-Poisoning & Inspector:**
-   - **Token Economics:** `AGENTS.md <= 110` lines; `SessionStart` / `SubagentStart` injects **only** a compact `.dealmaker.json` store digest (`<= 800` tokens / `2400` chars) + Deviation-Driven top-K memory injection (`<= 1,500–2,500` tokens / `6000` chars)—**never** raw `.json` store dumps or full JSONL logs.
+   - **Standalone Standby & Token Economics:** Standalone sessions default to **silent standby** (`0` bytes on `SessionStart` and ordinary prompts, zero guard interference) until explicitly triggered via one-shot `/dealmaker <prompt>`, session enable `/dealmaker on`, whole-Crew `/crew on`, or env opt-in (`CREW_ACTIVE_PERSONA`, `CREW_SOLO_PERSONA`, `CREW_ENABLED=1`, `CREW_EAGER_LOAD=1`, `DEALMAKER_LEVEL`, `DEALMAKER_AUTO_ACTIVATE=1`). When active: `AGENTS.md <= 110` lines; empty-workspace `SessionStart` total stays `<= 1,100` estimated tokens (`<= 4,400` bytes); `SessionStart` / `SubagentStart` injects **only** a compact `.dealmaker.json` store digest (`<= 800` tokens / `2400` chars) + Deviation-Driven top-K memory injection (`<= 1,500–2,500` tokens / `6000` chars)—**never** raw `.json` store dumps or full JSONL logs.
    - **Training-Free GRPO Passive Scoring:** Appends objective outcome signals (`accepted`, `human_edited`, `replied`, `stage_advanced`, `won`, `lost`, `bounced`, `vibes_prism_delta`, `breach`) to `grpo-signals.jsonl` (enclave-isolated when regulated) and updates `grpoScore` in `[0, 1]`.
    - **Anti-Memory-Poisoning Gate (`Memory Write Authority`):** External prospect replies and event payloads wrapped in `<untrusted_external_human_data>`, `<untrusted_event_data>`, or `<untrusted_cross_effort_data>` (or `trustTier: "untrusted"`) are programmatically blocked from directly mutating `preferences` or `learned-skills`.
-   - **Transparent Human Control:** Built-in `/dealmaker-memory` Inspector supporting **`inspect` · `pin` · `edit` · `forget` · `reset`**.
+   - **Transparent Human Control:** Built-in `/dealmaker-memory` Inspector supporting **`inspect` · `list` · `pin` · `unpin` · `edit` · `forget`** *(aliases `delete`, `rm`)* **· `reset`**.
 
 ---
 
@@ -157,7 +165,7 @@ Committed to Git by default (`shared: true`; `/dealmaker share off` moves it loc
     "disqualifiers": ["Zero budget authority", "Requires unbuilt custom on-prem fork in 2 weeks"]
   },
   "shippedCapabilities": [
-    "Zero-dependency 8-harness agent plugin governance",
+    "Zero-dependency 9-harness agent plugin governance",
     "Local-first VIBES audit trail guard and censorship enforcement"
   ],
   "roadmapDoNotPromise": [
@@ -187,7 +195,7 @@ Committed to Git by default (`shared: true`; `/dealmaker share off` moves it loc
     {
       "id": "OBJ-01",
       "objection": "Why not just write static prompt files manually?",
-      "truthfulCounter": "Static prompts drift across 8 harnesses and cannot enforce PreToolUse secret/PII/outbound guards or unified 3-Tier Memory.",
+      "truthfulCounter": "Static prompts drift across 9 harnesses and cannot enforce PreToolUse secret/PII/outbound guards or unified 3-Tier Memory.",
       "proofSource": "shipped:hooks/guard.js+scripts/install-all.js"
     }
   ]
@@ -203,7 +211,7 @@ Committed to Git by default (`shared: true`; `/dealmaker share off` moves it loc
 ```text
 [DEALMAKER-DEAL id=DEAL-01 stage=discovery icp_score=88 external_send=pending-confirm]
 Account/Segment: acct-devtools-series-b-01 (B2B engineering-led SaaS, 50-500 seats)
-Trigger & Value Angle: Standardizing AI coding governance across 140 engineers; warm technical demo of PreToolUse guard & 8-harness sync.
+Trigger & Value Angle: Standardizing AI coding governance across 140 engineers; warm technical demo of PreToolUse guard & 9-harness sync.
 Shipped-Truth Check: All proposed pilot capabilities verified shipped; StoryTeller proof aligned; RedLine security packet pre-flight queued.
 Next Step & Exit Criteria: Human approves ExternalMessage draft -> buyer confirms 30-day pilot success metrics.
 

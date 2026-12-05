@@ -12,10 +12,10 @@ Follow `AGENTS.md` in the repository root for every B2B ICP targeting, outreach,
 
 ## Skills in `skills/`
 
-- `dealmaker` — core ruleset, persona toggle (`quinn`, `quincy`), and rigor level (`lite`, `full`, `paranoid`, `off`).
+- `dealmaker` — core ruleset, persona toggle (`quinn`, `quincy`), rigor level (`lite`, `full`, `paranoid` [alias `ultra`], `off`), and standalone silent standby default (0 bytes until `/dealmaker <prompt>`, `/dealmaker on`, `/crew on`, or env opt-in).
 - `dealmaker-icp` — ICP criteria definition, deterministic 0–100 scoring, and early disqualifier logging.
 - `dealmaker-outreach` — warm and hyper-personalized outbound drafting with anti-spam checks and `ExternalMessage` lock.
 - `dealmaker-discovery` — discovery call prep briefs, pain quantification, objection playbooks, and `.rainmaker-inbox.jsonl` gap intake.
 - `dealmaker-proposal` — shipped-truth proposal decks and pilot Mutual Action Plans pre-flighted with `StoryTeller`, `MeasureUp`, and `RedLine`.
 - `dealmaker-pipeline` — Pipeline-Truth audits, read-only `.ai-audit/` VIBES checks, and `[CREW-SYNC]` handoffs to `UserChamp`.
-- `dealmaker-memory` — unified `$CREW_CONFIG_DIR` 3-Tier Memory Inspector (`inspect`, `pin`, `edit`, `forget`, `reset`).
+- `dealmaker-memory` — unified `$CREW_CONFIG_DIR` 3-Tier Memory Inspector (`inspect`, `list`, `pin`, `unpin`, `edit`, `forget` [aliases `delete`, `rm`], `reset`).

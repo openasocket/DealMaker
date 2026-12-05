@@ -8,7 +8,10 @@
 //   2. calc-tco               — Proposal TCO, 30-day pilot ROI, MeasureUp floor & scope check
 //   3. autofill-questionnaire — Evidence-grounded SIG Lite / CSA CAIQ / HECVAT autofiller
 //   4. export-proposal        — Dual Adaptive Markdown/JSON proposal & 30-day pilot MAP exporter
-//   5. status                 — Compact workspace readiness & capability summary
+//   5. lint-outreach          — Value-Not-Spam + Shipped-Truth + INV-DC-10 outreach pre-flight linter
+//   6. audit-pipeline         — Pipeline-Truth forecast hygiene & closed_won handoff verifier
+//   7. verify-objections      — Objection Playbook shipped-artifact & proof-source verifier
+//   8. status                 — Compact workspace readiness & capability summary
 //
 // Hard invariants:
 // - Strict <= 8192-byte UTF-8 stdout JSON cap (MAX_ENGINE_OUTPUT_BYTES)
@@ -33,6 +36,13 @@ const {
 const ledgerMod = require('../hooks/ledger');
 const memoryMod = require('../hooks/memory');
 const evidenceMod = require('./evidence-loader');
+const auditorsMod = require('./gate-auditors');
+
+const {
+  lintOutreach,
+  auditPipeline,
+  verifyObjections,
+} = auditorsMod;
 
 const {
   HARD_COPY_LOCK_RECOMMENDATION,
@@ -2241,11 +2251,37 @@ function getStatus(options = {}) {
 // Extensible Subcommand Registry & CLI Runner
 // ---------------------------------------------------------------------------
 
+function maybeWriteAuditorArtifact(result, options = {}, defaultRelPath = null) {
+  const outArg = options && options.out ? String(options.out).trim() : '';
+  if (!outArg) return result;
+  const cwd = (options && options.cwd) || process.cwd();
+  const safeOut = resolveSafeOutputPath(cwd, outArg, defaultRelPath || `${LOCAL_EXPORT_DIR}/audit.json`);
+  const content = `${JSON.stringify(result, null, 2)}\n`;
+  const buf = Buffer.from(content, 'utf8');
+  writeFileAtomic(safeOut.absPath, buf, {
+    boundaryDir: safeOut.resolvedRoot,
+    ensureDir: true,
+    mode: 0o600,
+    label: `${result.command || 'auditor'} JSON export`,
+  });
+  return Object.assign({}, result, {
+    artifactPath: safeOut.relPath,
+    artifactBytes: buf.length,
+    artifactSha256: crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16),
+  });
+}
+
 const ENGINE_COMMANDS = {
   'score-icp': (input, opts) => scoreIcp(input, opts),
   'calc-tco': (input, opts) => calcTco(input, opts),
   'autofill-questionnaire': (input, opts) => autofillQuestionnaire(input, opts),
   'export-proposal': (input, opts) => exportProposal(input, opts),
+  'lint-outreach': (input, opts) =>
+    maybeWriteAuditorArtifact(lintOutreach(input, opts), opts, `${LOCAL_EXPORT_DIR}/outreach-lint.json`),
+  'audit-pipeline': (input, opts) =>
+    maybeWriteAuditorArtifact(auditPipeline(input, opts), opts, `${LOCAL_EXPORT_DIR}/pipeline-audit.json`),
+  'verify-objections': (input, opts) =>
+    maybeWriteAuditorArtifact(verifyObjections(input, opts), opts, `${LOCAL_EXPORT_DIR}/objections-audit.json`),
   status: (_input, opts) => getStatus(opts),
 };
 
@@ -2406,6 +2442,9 @@ function formatHelpText() {
     '  calc-tco                 Compute TCO, 30-day pilot ROI, MeasureUp floor & scope checks',
     '  autofill-questionnaire   Autofill sig-lite | csa-caiq | hecvat from verified workspace evidence',
     '  export-proposal          Export Dual Adaptive Markdown/JSON proposal & pilot MAP to .local/',
+    '  lint-outreach            Lint outbound draft for spam/slop, brevity, StoryTeller, roadmap & INV-DC-10',
+    '  audit-pipeline           Audit .dealmaker.json weighted ACV, happy-ears, floors & closed_won handoffs',
+    '  verify-objections        Verify objectionPlaybook shipped/peer proofSource paths & truthfulness',
     '  status                   Emit compact JSON summary of peers, evidence, and capabilities',
     '',
     'Options:',
@@ -2530,6 +2569,9 @@ module.exports = {
   calcTco,
   autofillQuestionnaire,
   exportProposal,
+  lintOutreach,
+  auditPipeline,
+  verifyObjections,
   getStatus,
   parseCliArgs,
   runCommand,

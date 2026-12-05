@@ -262,3 +262,24 @@ Action: UserChamp initialize onboarding playbook from verified pilot MAP; Measur
 - **DealMaker ↔ UserChamp (`.userchamp.json`):** Emits a shipped-truth-only onboarding handoff on `closed_won` (`buildUserChampHandoff`) and appends an edge to `causal-graph.jsonl`.
 - **VIBES Read-Only Provenance (`.ai-audit/`):** Reads `.ai-audit/manifest.json` and `annotations.jsonl` (strictly read-only) for release verification proof and passive GRPO risk signals; never mutates `.ai-audit/`.
 - **Crew Spark (`✦`) Automation (`.crew/sparks.yaml`, `crew spark`):** Primary automation surface (preserving optional read-fallback compatibility for `.maestro/cue.yaml` where present). Inbound `universe.sync` and event payloads arrive wrapped in `<untrusted_cross_effort_data>` / `<untrusted_event_data>`, while `ExternalMessage` sends always pause for explicit human confirmation.
+
+---
+
+## 6. Git Commits, `Crew:` Trailers & Explicit Release Notes
+
+Every persona and agent executing commits or publishing releases under DealMaker MUST enforce both provenance rules:
+
+1. **Structured Commit Notes + `Crew:` Git Commit Trailer:**
+   - Every git commit MUST have a clear subject line plus a concise bulleted body describing **what changed** and **how it was verified** (never bare 1-line commits without context).
+   - Every git commit MUST end with **one** single-line `Crew:` trailer:
+     - Solo / skill commit: `Crew: DealMaker <https://thecrewis.here/dealmaker>` or `Crew: DealMaker (<short-skill>) <https://thecrewis.here/dealmaker>` (strip the repeated `dealmaker-` prefix; omit root skill).
+     - Multi-persona / FlashMob commit: use `plan.gitTrailer` (or combine personas on one line linking `<https://thecrewis.here>`).
+   - Skip the `Crew:` trailer **ONLY** when explicitly opted out via `CREW_GIT_TRAILERS=0` or `"gitTrailers": false` in `.crew.json` or `$CREW_CONFIG_DIR/registry.json`.
+2. **Explicit Written Markdown Release Notes:**
+   - Every annotated tag (`vX.Y.Z`) and GitHub Release MUST be published with explicit written Markdown notes (`gh release create vX.Y.Z --title "vX.Y.Z" --notes "..."` or `--notes-file`) containing:
+     - `## What's Changed`
+     - Key highlights
+     - Commits included
+     - Verification results (test commands and exact pass counts)
+     - `**Full Changelog**` compare link (`https://github.com/openasocket/DealMaker/compare/vPREV...vX.Y.Z`)
+   - **NEVER** rely on bare `gh release create --generate-notes` alone (GitHub omits direct-to-`main` commits and yields empty 1-line changelog links).

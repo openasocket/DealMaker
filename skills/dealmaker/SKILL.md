@@ -53,7 +53,7 @@ No unshipped items, off-policy discounts, unverified certs (*Control Readiness &
 
 `/dealmaker` (`/quota`/`/quinn`/`/quincy`): `lite|full|paranoid|off` (default `full`), `quinn`/`quincy`, `/dealmaker-memory`. **Crew Spark (`✦`)** (`.crew/sparks.yaml`, `.maestro/cue.yaml`), `ExternalMessage` locked. Related: `/dealmaker-{icp,outreach,discovery,proposal,pipeline,memory}`; peers `/headhoncho`..`/measureup`.
 
-## Git Commit Trailer
+## Git Commits & Releases
 
-Enabled by default (skip if `CREW_GIT_TRAILERS=0` or `"gitTrailers": false` in `.crew.json` / `$CREW_CONFIG_DIR/registry.json`). When creating a git commit for work DealMaker contributed to, append **one** single-line `Crew:` trailer (strip the repeated `dealmaker-` skill prefix; omit root skill; combine multiple personas on one line linking `https://thecrewis.here`):
-`Crew: DealMaker (<short-skill>) <https://thecrewis.here/dealmaker>` or `Crew: DealMaker <https://thecrewis.here/dealmaker>`
+- **Commits:** Subject + bulleted body (changes, checks) + `Crew:` trailer (`Crew: DealMaker <https://thecrewis.here/dealmaker>` / `plan.gitTrailer`; skip only if `CREW_GIT_TRAILERS=0`/`"gitTrailers": false`). No bare 1-line commits.
+- **Releases:** Written Markdown (`gh release create --notes`/`--notes-file`: `## What's Changed`, highlights, commits, verification, `**Full Changelog**`); never bare `--generate-notes`.

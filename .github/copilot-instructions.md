@@ -19,3 +19,8 @@ Follow `AGENTS.md` in the repository root for every B2B ICP targeting, outreach,
 - `dealmaker-proposal` — shipped-truth proposal decks and pilot Mutual Action Plans pre-flighted with `StoryTeller`, `MeasureUp`, and `RedLine`.
 - `dealmaker-pipeline` — Pipeline-Truth audits, read-only `.ai-audit/` VIBES checks, and `[CREW-SYNC]` handoffs to `UserChamp`.
 - `dealmaker-memory` — unified `$CREW_CONFIG_DIR` 3-Tier Memory Inspector (`inspect`, `list`, `pin`, `unpin`, `edit`, `forget` [aliases `delete`, `rm`], `reset`).
+
+## Git Commits & Releases
+
+- **Commits:** Always write a clear subject line plus a concise bulleted body describing what changed and how it was verified (never bare 1-line commits), ending with the single-line `Crew:` trailer (`Crew: DealMaker <https://thecrewis.here/dealmaker>`, `(<short-skill>)`, or `plan.gitTrailer` during FlashMob runs; skip trailer only if `CREW_GIT_TRAILERS=0` or `"gitTrailers": false`).
+- **Releases:** Always publish GitHub Releases with explicit written Markdown notes (`gh release create vX.Y.Z --title "vX.Y.Z" --notes "..."` or `--notes-file`) covering `## What's Changed`, highlights, commits included, verification results, and a `**Full Changelog**` compare link — never bare `--generate-notes` alone.

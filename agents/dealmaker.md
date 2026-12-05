@@ -88,3 +88,8 @@ End every reply with the 3-line Quota Quinn footer:
 - `ICP verdict: ...`
 - `Outreach / Deal posture: ... (including ExternalMessage confirmation status)`
 - `Pipeline truth: ...`
+
+## Git Commits & Release Notes Policy
+
+- **Structured Commit Notes + `Crew:` Trailer:** Every git commit MUST include a clear subject line, a concise bulleted body describing what changed and how it was verified (never bare 1-line commits), and a final single-line `Crew:` trailer (`Crew: DealMaker <https://thecrewis.here/dealmaker>`, `Crew: DealMaker (<short-skill>) <https://thecrewis.here/dealmaker>`, or `plan.gitTrailer` during a FlashMob run). Skip the trailer ONLY when explicitly opted out via `CREW_GIT_TRAILERS=0` or `"gitTrailers": false` in `.crew.json` / `$CREW_CONFIG_DIR/registry.json`.
+- **Explicit Written Release Notes:** Every annotated tag and GitHub Release MUST include explicit written Markdown release notes (`gh release create vX.Y.Z --title "vX.Y.Z" --notes "..."` or `--notes-file`) covering `## What's Changed`, highlights, commits included, verification results, and a `**Full Changelog**` compare link. NEVER rely on bare `gh release create --generate-notes` alone.

@@ -22,7 +22,7 @@ DealMaker/
 ├── LICENSE                              # MIT License (copyright DealMaker contributors)
 ├── README.md                            # Product overview, 3 gates, 9-harness install guide & Crew Universe integration
 ├── SPEC.md                              # This engineering specification
-├── package.json                         # Zero-dependency Node >=18 package ("name": "dealmaker", "version": "0.1.7", bin.dealmaker-sync)
+├── package.json                         # Zero-dependency Node >=18 package ("name": "dealmaker", "version": "0.1.8", bin.dealmaker-sync)
 ├── crew-persona.json                    # §4.5 Crew Presence Registry descriptor (pipelinePriority: 130, 9 installerTargets)
 ├── .gitignore                           # Ignores .crew/flashmob/, /rustygraphify-out/, .sloptimize/ & temp artifacts
 ├── favicon.ico                          # Root multi-size ICO synced with assets/favicon.ico
@@ -265,3 +265,4 @@ $CREW_CONFIG_DIR/
 5. All 9 harness manifests share the exact description pitch verbatim and obey the split-hook contract (`hooks/hooks.json` and `skills/plugin.json` absent; `./hooks/claude-hooks.json` referenced only by `.claude-plugin/plugin.json`; `./hooks/cursor-hooks.json` referenced by `.cursor-plugin/plugin.json`; no `hooks` key in `.codex-plugin/plugin.json`, `plugin.json`, or `.github/plugin/plugin.json`).
 6. All vendored Dual Adaptive `assets/` (`quinn` & `quincy` light/dark variants + `favicon.ico`) validate with real PNG (`89 50 4E 47`), SVG (`<svg`…`</svg>`), and ICO (`00 00 01 00`) signatures.
 7. `node scripts/install-all.js --dry-run --json` exits 0 and emits valid JSON covering all 9 harnesses (`claude`, `codex`, `grok`, `antigravity`, `gemini`, `copilot`, `pi`, `opencode`, `cursor`) with `shell: false` execution safety.
+8. **Git Commit & Release Provenance:** Every commit includes a clear subject line, a bulleted body (changes + verification), and a single-line `Crew:` trailer (`Crew: DealMaker <https://thecrewis.here/dealmaker>` or `plan.gitTrailer`, skipped only when `CREW_GIT_TRAILERS=0` or `"gitTrailers": false`). Every tag/GitHub Release uses explicit written Markdown via `gh release create --notes` / `--notes-file` (`## What's Changed`, highlights, commits, verification, `**Full Changelog**`), never bare `--generate-notes`.

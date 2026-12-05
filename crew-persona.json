@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "dealmaker",
   "handle": "DealMaker",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "kind": "universal",
   "squad": "growth",
   "pipelinePriority": 130,

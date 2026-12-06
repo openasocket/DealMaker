@@ -35,6 +35,7 @@ const {
 } = require('../lib/fs-safe');
 const ledgerMod = require('../hooks/ledger');
 const memoryMod = require('../hooks/memory');
+const ensembleMod = require('../hooks/ensemble');
 const evidenceMod = require('./evidence-loader');
 const auditorsMod = require('./gate-auditors');
 
@@ -96,15 +97,23 @@ const DUAL_ADAPTIVE_PALETTE = Object.freeze({
   }),
 });
 
-const PROTECTED_TOP_LEVEL_NAMES = new Set([
-  '.git',
-  '.ai-audit',
-  '.crew.json',
-  '.dealmaker.json',
-  '.rainmaker-inbox.jsonl',
-  ...Object.values(PEER_STORE_SPECS),
-  ...Object.values(OPTIONAL_PEER_STORES),
-]);
+const PROTECTED_TOP_LEVEL_NAMES_LOWER = new Set(
+  [
+    '.git',
+    '.ai-audit',
+    '.crew',
+    '.crew.json',
+    '.maestro',
+    '.sloptimize',
+    '.dealmaker.json',
+    '.rainmaker-inbox.jsonl',
+    '.tinfoil.json',
+    ...Object.values(ensembleMod.CREW_STORE_FILES || {}),
+    ...Object.values(PEER_STORE_SPECS),
+    ...Object.values(OPTIONAL_PEER_STORES),
+  ].map((name) => String(name).toLowerCase())
+);
+const PROTECTED_TOP_LEVEL_DOT_STORE_RE = /^\.[a-z0-9][a-z0-9._-]*\.jsonl?$/i;
 
 function round2(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
@@ -223,8 +232,14 @@ function resolveSafeOutputPath(root, outArg, defaultRelPath) {
   }
 
   const relPosix = toPosixRel(rel);
-  const topSegment = relPosix.split('/')[0];
-  if (PROTECTED_TOP_LEVEL_NAMES.has(topSegment)) {
+  const segments = relPosix.split('/');
+  const topSegment = segments[0];
+  const topSegmentLower = topSegment.toLowerCase();
+  if (
+    PROTECTED_TOP_LEVEL_NAMES_LOWER.has(topSegmentLower) ||
+    segments.some((seg) => seg.toLowerCase() === '.git') ||
+    (segments.length === 1 && PROTECTED_TOP_LEVEL_DOT_STORE_RE.test(topSegment))
+  ) {
     throw new Error(`Refusing output write to protected Crew or Git path: ${topSegment}`);
   }
 
@@ -282,6 +297,41 @@ function readSafeInputPayload(root, inputPath) {
   return parsed;
 }
 
+function sliceCodePointSafe(str, maxUnits) {
+  const s = String(str == null ? '' : str);
+  const cap = Math.max(0, Math.floor(maxUnits));
+  if (s.length <= cap) return s;
+  let end = cap;
+  if (end > 0) {
+    const code = s.charCodeAt(end - 1);
+    // Avoid splitting a UTF-16 surrogate pair (high surrogate 0xD800..0xDBFF)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      end -= 1;
+    }
+  }
+  return s.slice(0, end);
+}
+
+function truncateStringToJsonBytes(str, maxJsonBytes) {
+  const s = String(str == null ? '' : str);
+  const limit = Math.max(2, Math.floor(maxJsonBytes));
+  if (Buffer.byteLength(JSON.stringify(s), 'utf8') <= limit) return s;
+  let lo = 0;
+  let hi = s.length;
+  let best = '';
+  while (lo <= hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    const candidate = sliceCodePointSafe(s, mid);
+    if (Buffer.byteLength(JSON.stringify(candidate), 'utf8') <= limit) {
+      best = candidate;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return best;
+}
+
 /**
  * Enforces the hard <= 8192-byte UTF-8 JSON stdout budget.
  * Never exceeds maxBytes: compacts bulky arrays into counts + sliced previews,
@@ -308,7 +358,7 @@ function enforceOutputBudget(payload, { maxBytes = MAX_ENGINE_OUTPUT_BYTES, arti
   clone.truncated = true;
   clone.maxOutputBytes = limit;
   if (artifactPath) {
-    clone.artifactPath = artifactPath;
+    clone.artifactPath = truncateStringToJsonBytes(String(artifactPath), Math.min(256, Math.floor(limit / 4)));
   } else if (!clone.overflowHint) {
     clone.overflowHint = 'Output exceeded 8192 bytes and was compacted. Pass --out <path> (or .local/) for full artifact.';
   }
@@ -358,13 +408,13 @@ function enforceOutputBudget(payload, { maxBytes = MAX_ENGINE_OUTPUT_BYTES, arti
     clone.originalCounts = originalCounts;
   }
 
-  // Pass 2: Trim long strings recursively if still over budget
+  // Pass 2: Trim long strings recursively (surrogate-pair-safe) if still over budget
   const trimStrings = (node, maxLen, depth = 0) => {
     if (depth > 5 || !node || typeof node !== 'object') return;
     if (Array.isArray(node)) {
       for (let i = 0; i < node.length; i += 1) {
         if (typeof node[i] === 'string' && node[i].length > maxLen) {
-          node[i] = `${node[i].slice(0, Math.max(0, maxLen - 3))}...`;
+          node[i] = `${sliceCodePointSafe(node[i], Math.max(0, maxLen - 3))}...`;
         } else if (node[i] && typeof node[i] === 'object') {
           trimStrings(node[i], maxLen, depth + 1);
         }
@@ -373,7 +423,7 @@ function enforceOutputBudget(payload, { maxBytes = MAX_ENGINE_OUTPUT_BYTES, arti
     }
     for (const k of Object.keys(node)) {
       if (typeof node[k] === 'string' && node[k].length > maxLen) {
-        node[k] = `${node[k].slice(0, Math.max(0, maxLen - 3))}...`;
+        node[k] = `${sliceCodePointSafe(node[k], Math.max(0, maxLen - 3))}...`;
       } else if (node[k] && typeof node[k] === 'object') {
         trimStrings(node[k], maxLen, depth + 1);
       }
@@ -388,27 +438,59 @@ function enforceOutputBudget(payload, { maxBytes = MAX_ENGINE_OUTPUT_BYTES, arti
   let finalJson = JSON.stringify(clone);
   let finalBytes = Buffer.byteLength(finalJson, 'utf8');
 
-  // Pass 3: Hard backstop envelope guaranteeing <= limit UTF-8 bytes
+  // Pass 3: Hard backstop envelope guaranteed to converge strictly <= limit UTF-8 bytes
   if (finalBytes > limit) {
+    const rawCmd = String((payload && payload.command) || 'unknown');
+    const rawArt = artifactPath || (clone.artifactPath ? String(clone.artifactPath) : null);
     const backstop = {
       ok: Boolean(payload && payload.ok !== false),
-      command: String((payload && payload.command) || 'unknown').slice(0, 48),
+      command: truncateStringToJsonBytes(rawCmd, 64),
       truncated: true,
       maxOutputBytes: limit,
       originalBytes: initialBytes,
       externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
-      artifactPath: artifactPath || (clone.artifactPath ? String(clone.artifactPath).slice(0, 128) : null),
+      artifactPath: rawArt ? truncateStringToJsonBytes(String(rawArt), 160) : null,
       summary: isPlainObject(payload && payload.summary) ? payload.summary : undefined,
       originalCounts: Object.keys(originalCounts).length > 0 ? originalCounts : undefined,
       overflowHint: 'Full output exceeded 8192 bytes; re-run with --out <path> to write full artifact.',
     };
-    finalJson = JSON.stringify(backstop);
-    finalBytes = Buffer.byteLength(finalJson, 'utf8');
-    if (finalBytes > limit) {
-      delete backstop.summary;
-      delete backstop.originalCounts;
+    const measure = () => {
       finalJson = JSON.stringify(backstop);
       finalBytes = Buffer.byteLength(finalJson, 'utf8');
+      return finalBytes;
+    };
+    if (measure() > limit) {
+      delete backstop.summary;
+    }
+    if (measure() > limit) {
+      delete backstop.originalCounts;
+    }
+    if (measure() > limit) {
+      backstop.overflowHint = 'Compacted to fit byte budget; pass --out <path>.';
+    }
+    if (measure() > limit && backstop.artifactPath) {
+      const overhead = finalBytes - Buffer.byteLength(JSON.stringify(backstop.artifactPath), 'utf8');
+      const avail = limit - overhead;
+      backstop.artifactPath = avail >= 16 ? truncateStringToJsonBytes(backstop.artifactPath, avail) : null;
+    }
+    if (measure() > limit) {
+      delete backstop.overflowHint;
+    }
+    if (measure() > limit) {
+      const overhead = finalBytes - Buffer.byteLength(JSON.stringify(backstop.command), 'utf8');
+      const avail = limit - overhead;
+      backstop.command = avail >= 4 ? truncateStringToJsonBytes(backstop.command, avail) : 'cmd';
+    }
+    if (measure() > limit) {
+      const minimal = {
+        ok: Boolean(payload && payload.ok !== false),
+        truncated: true,
+        maxOutputBytes: limit,
+        externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
+      };
+      finalJson = JSON.stringify(minimal);
+      finalBytes = Buffer.byteLength(finalJson, 'utf8');
+      return { json: finalJson, bytes: finalBytes, truncated: true, payload: minimal };
     }
     return { json: finalJson, bytes: finalBytes, truncated: true, payload: backstop };
   }
@@ -1749,10 +1831,12 @@ function buildProposalDocument(input, evidence, icpRes, tcoRes, enclaveMode) {
   });
   const segment = sanitizeText(data.segment || 'B2B Enterprise', { maxLength: 120 });
   const buyerRole = sanitizeText(data.buyerRole || 'Technical & Economic Buyer', { maxLength: 120 });
-  const painTrigger = sanitizeText(
+  const painTriggerRaw = sanitizeText(
     data.painTrigger || 'Quantified operational pain verified in discovery',
     { maxLength: 280 }
   );
+  const painTriggerLocked = applyHardCopyLock(painTriggerRaw, evidence);
+  const painTrigger = painTriggerLocked.safeText;
 
   // Filter shipped scope strictly (exclude anything matching roadmapDoNotPromise)
   const roadmapList = evidence.roadmapDoNotPromise.map((r) => r.item);
@@ -1810,7 +1894,7 @@ function buildProposalDocument(input, evidence, icpRes, tcoRes, enclaveMode) {
     },
   ];
 
-  const pilotMap =
+  const rawPilotMap =
     Array.isArray(data.pilotMap) && data.pilotMap.length > 0
       ? data.pilotMap.slice(0, 12).map((row, idx) => ({
           week: sanitizeText((row && row.week) || `Week ${idx + 1}`, { maxLength: 32 }),
@@ -1821,7 +1905,24 @@ function buildProposalDocument(input, evidence, icpRes, tcoRes, enclaveMode) {
         }))
       : defaultMap;
 
-  const exitCriteria = sanitizeStringList(
+  const extraHardCopyViolations = [...painTriggerLocked.violations];
+  const rawProposalTexts = [painTriggerRaw];
+
+  const pilotMap = rawPilotMap.map((row) => {
+    rawProposalTexts.push(row.milestone, row.exitSignal);
+    const msLock = applyHardCopyLock(row.milestone, evidence);
+    const exLock = applyHardCopyLock(row.exitSignal, evidence);
+    extraHardCopyViolations.push(...msLock.violations, ...exLock.violations);
+    return {
+      week: row.week,
+      milestone: msLock.safeText,
+      vendorOwner: row.vendorOwner,
+      buyerOwner: row.buyerOwner,
+      exitSignal: exLock.safeText,
+    };
+  });
+
+  const rawExitCriteria = sanitizeStringList(
     data.exitCriteria || [
       'Shipped pilot deliverables operate in buyer environment with zero unshipped dependencies',
       'Quantified pilot value validates positive payback within 12 months',
@@ -1831,6 +1932,12 @@ function buildProposalDocument(input, evidence, icpRes, tcoRes, enclaveMode) {
     12,
     240
   );
+  const exitCriteria = rawExitCriteria.map((item) => {
+    rawProposalTexts.push(item);
+    const locked = applyHardCopyLock(item, evidence);
+    extraHardCopyViolations.push(...locked.violations);
+    return locked.safeText;
+  });
 
   const executiveSummaryRaw = sanitizeText(
     data.executiveSummary ||
@@ -1838,10 +1945,11 @@ function buildProposalDocument(input, evidence, icpRes, tcoRes, enclaveMode) {
     { maxLength: 600 }
   );
   const execSummaryLocked = applyHardCopyLock(executiveSummaryRaw, evidence);
+  extraHardCopyViolations.push(...execSummaryLocked.violations);
 
   const redlinePreflight = validateRedlinePreflight(
     {
-      proposalText: [executiveSummaryRaw, ...inScopeShipped].join('\n'),
+      proposalText: [executiveSummaryRaw, ...inScopeShipped, ...rawProposalTexts].join('\n'),
       redlinePreflightStatus: data.redlinePreflightStatus || (evidence.peers.redline.present ? 'verified' : 'pending-review'),
     },
     {
@@ -1854,6 +1962,15 @@ function buildProposalDocument(input, evidence, icpRes, tcoRes, enclaveMode) {
       },
     }
   );
+  if (extraHardCopyViolations.length > 0) {
+    const existing = Array.isArray(redlinePreflight.violations) ? redlinePreflight.violations : [];
+    for (const v of extraHardCopyViolations) {
+      if (!existing.includes(v)) existing.push(v);
+    }
+    redlinePreflight.violations = existing;
+    redlinePreflight.passed = false;
+    redlinePreflight.hardBlocked = true;
+  }
 
   const complianceSummary = evidence.attestationStatus.certified
     ? `Verified active auditor attestations recorded in .redline.json: ${evidence.attestationStatus.activeAttestations.map((a) => `${a.framework} (${a.auditor})`).join('; ')}.`
@@ -2484,30 +2601,38 @@ function runCommand(command, input = {}, options = {}) {
 }
 
 function main(argv = process.argv.slice(2)) {
+  // Reserve 1 byte for trailing newline so total stdout/stderr frame stays strictly <= MAX_ENGINE_OUTPUT_BYTES
+  const cliMaxJsonBytes = MAX_ENGINE_OUTPUT_BYTES - 1;
   let parsed;
   try {
     parsed = parseCliArgs(argv);
   } catch (err) {
     const safeMsg = sanitizeText(err.message, { maxLength: 320 });
-    const out = enforceOutputBudget({
-      ok: false,
-      command: null,
-      error: safeMsg,
-      externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
-    });
+    const out = enforceOutputBudget(
+      {
+        ok: false,
+        command: null,
+        error: safeMsg,
+        externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
+      },
+      { maxBytes: cliMaxJsonBytes }
+    );
     process.stderr.write(`${out.json}\n`);
     return 2;
   }
 
   if (parsed.help || !parsed.command) {
     if (parsed.json) {
-      const out = enforceOutputBudget({
-        ok: true,
-        command: 'help',
-        engineVersion: ENGINE_VERSION,
-        capabilities: Object.keys(ENGINE_COMMANDS),
-        maxOutputBytes: MAX_ENGINE_OUTPUT_BYTES,
-      });
+      const out = enforceOutputBudget(
+        {
+          ok: true,
+          command: 'help',
+          engineVersion: ENGINE_VERSION,
+          capabilities: Object.keys(ENGINE_COMMANDS),
+          maxOutputBytes: MAX_ENGINE_OUTPUT_BYTES,
+        },
+        { maxBytes: cliMaxJsonBytes }
+      );
       process.stdout.write(`${out.json}\n`);
     } else {
       process.stdout.write(`${formatHelpText()}\n`);
@@ -2527,6 +2652,7 @@ function main(argv = process.argv.slice(2)) {
       format: parsed.format,
       subargs: parsed.subargs,
       strictSymlinks: false,
+      maxOutputBytes: cliMaxJsonBytes,
     });
     process.stdout.write(`${budgeted.json}\n`);
     return 0;
@@ -2535,12 +2661,16 @@ function main(argv = process.argv.slice(2)) {
     const safeMsg = sanitizeText((err && err.message) || 'Deal engine execution failed', {
       maxLength: 320,
     });
-    const out = enforceOutputBudget({
-      ok: false,
-      command: parsed.command,
-      error: safeMsg,
-      externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
-    });
+    const safeCmd = parsed.command ? sanitizeText(parsed.command, { maxLength: 64 }) : null;
+    const out = enforceOutputBudget(
+      {
+        ok: false,
+        command: safeCmd,
+        error: safeMsg,
+        externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
+      },
+      { maxBytes: cliMaxJsonBytes }
+    );
     process.stderr.write(`${out.json}\n`);
     return exitCode;
   }

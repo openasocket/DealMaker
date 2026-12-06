@@ -49,8 +49,7 @@ const {
 } = memoryMod;
 
 const CERTIFICATION_CLAIM_RE =
-  ledgerMod.CERTIFICATION_CLAIM_RE ||
-  /\b((?:SOC\s*2(?:\s*Type\s*(?:I|II|1|2))?|CMMC(?:\s*Level\s*[1-3])?|HIPAA|ISO\s*27001|PCI[\s-]*DSS|FedRAMP)\s+(?:certified|certification|compliant certification|authorized|accredited))\b/gi;
+  /\b((?:SOC\s*2(?:\s*Type\s*(?:I{1,2}|1|2))?|CMMC(?:\s*2\.0)?(?:\s*Level\s*[1-3])?|HIPAA|ISO(?:\/IEC)?[\s-]*27001|PCI[\s-]*DSS|FedRAMP(?:\s*(?:Low|Moderate|High))?)\s+(?:certified|certification|compliant(?:\s+certification)?|authorized|accredited))\b/gi;
 
 const MAX_EVIDENCE_FILE_BYTES = 256 * 1024; // 256 KiB cap for vetted repo text files
 const MAX_WORKFLOW_FILES = 16;
@@ -234,7 +233,7 @@ function sanitizeStringList(items, counter = null, maxItems = 64, maxLength = 25
 }
 
 function normalizeFrameworkName(name) {
-  const s = String(name || '').trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+  const s = String(name || '').trim().toLowerCase().replace(/[\s_/-]+/g, ' ');
   if (!s) return '';
   if (/^soc\s*2\s*type\s*(ii|2)$/.test(s)) return 'soc2-type-ii';
   if (/^soc\s*2\s*type\s*(i|1)$/.test(s)) return 'soc2-type-i';
@@ -245,7 +244,7 @@ function normalizeFrameworkName(name) {
   }
   if (/^cmmc(?:\s*2\.0)?$/.test(s)) return 'cmmc';
   if (/^hipaa$/.test(s)) return 'hipaa';
-  if (/^iso\s*27001$/.test(s)) return 'iso-27001';
+  if (/^iso(?:\s*iec)?\s*27001$/.test(s)) return 'iso-27001';
   if (/^pci\s*dss$/.test(s)) return 'pci-dss';
   if (/^fedramp(?:\s*(low|moderate|high))?$/.test(s)) {
     const m = s.match(/(low|moderate|high)$/);
@@ -500,7 +499,7 @@ function applyHardCopyLock(text, evidenceOrStatus) {
     if (isNegated) continue;
 
     const frameworkPart = claim.replace(
-      /\s+(?:certified|certification|compliant certification|authorized|accredited)$/i,
+      /\s+(?:certified|certification|compliant(?:\s+certification)?|authorized|accredited)$/i,
       ''
     );
     if (!isFrameworkCertified(evidenceOrStatus, frameworkPart)) {
@@ -549,6 +548,25 @@ function checkStoreCompartment(storeObj, activeCompartment, activeEnclaveId) {
   } catch {
     return { allowed: false, reason: 'compartment-wall-blocked' };
   }
+}
+
+function filterControlsByCompartment(items, activeCompartment, activeEnclaveId) {
+  if (!Array.isArray(items)) return [];
+  const candidates = [];
+  for (const item of items) {
+    if (!isPlainObject(item)) continue;
+    const compCheck = checkStoreCompartment(item, activeCompartment, activeEnclaveId);
+    if (!compCheck.allowed) continue;
+    candidates.push(
+      Object.assign({}, item, {
+        classification: item.classification || item.compartment || 'commercial',
+      })
+    );
+  }
+  return filterByCompartment(candidates, {
+    compartment: activeCompartment,
+    enclaveId: activeEnclaveId,
+  });
 }
 
 function parseFiniteNumber(val) {
@@ -692,6 +710,18 @@ function listVettedIacFilesSafe(resolvedRoot, rejectedSources, strictSymlinks) {
     const queue = [{ abs: dirAbs, rel: dirName, depth: 0 }];
     while (queue.length > 0 && found.length < MAX_IAC_FILES) {
       const current = queue.shift();
+      let curStat;
+      try {
+        curStat = assertNoSymlinksUnderRoot(current.abs, resolvedRoot, current.rel);
+      } catch (err) {
+        const reason = classifyReadError(err);
+        rejectedSources.push({ source: current.rel, reason });
+        if (strictSymlinks && (reason === 'symlink-rejected' || reason === 'boundary-escape')) {
+          throw err;
+        }
+        continue;
+      }
+      if (!curStat || !curStat.isDirectory()) continue;
       let entries = [];
       try {
         entries = fs.readdirSync(current.abs, { withFileTypes: true }).sort((a, b) =>
@@ -758,7 +788,11 @@ function readVibesSafe(resolvedRoot, rejectedSources, strictSymlinks) {
     return emptyVibes;
   }
 
-  return readVibesSummary(resolvedRoot);
+  const summary = readVibesSummary(resolvedRoot);
+  if (summary && typeof summary.latestPrismRisk === 'string' && summary.latestPrismRisk.trim()) {
+    summary.latestPrismRisk = sanitizeText(summary.latestPrismRisk, { maxLength: 64 }) || null;
+  }
+  return summary;
 }
 
 /**
@@ -866,15 +900,23 @@ function collectEvidence(options = {}) {
   const sanitizedLedger = rawLedgerObj ? sanitizeLedger(rawLedgerObj) : defaultLedger();
 
   // 3. Resolve active compartment & enclaveId using hooks/memory.js semantics
+  const normalizedRequestedCompartment =
+    requestedCompartment !== undefined &&
+    requestedCompartment !== null &&
+    String(requestedCompartment).trim() !== ''
+      ? normalizeCompartmentValue(requestedCompartment)
+      : null;
   const effectiveCompartmentInput =
-    requestedCompartment ||
+    normalizedRequestedCompartment ||
     (crewPolicy && (crewPolicy.compartment || crewPolicy.enclaveCompartment)) ||
     sanitizedLedger.compartment ||
     'commercial';
   const effectiveEnclaveInput =
     requestedEnclaveId !== undefined
       ? requestedEnclaveId
-      : (crewPolicy && crewPolicy.enclaveId) || sanitizedLedger.enclaveId || null;
+      : normalizedRequestedCompartment === 'commercial'
+        ? null
+        : (crewPolicy && crewPolicy.enclaveId) || sanitizedLedger.enclaveId || null;
 
   const memPaths = resolveMemoryPaths({
     env,
@@ -1105,10 +1147,7 @@ function collectEvidence(options = {}) {
     }
 
     if (Array.isArray(redlineRaw.controls)) {
-      const filtered = filterByCompartment(
-        redlineRaw.controls.filter((c) => isPlainObject(c)),
-        { compartment, enclaveId }
-      );
+      const filtered = filterControlsByCompartment(redlineRaw.controls, compartment, enclaveId);
       for (const c of filtered) {
         pushControl({
           id: c.id || `RL-CTRL-${controls.length + 1}`,
@@ -1318,10 +1357,7 @@ function collectEvidence(options = {}) {
     }
 
     if (Array.isArray(infrasmithRaw.controls)) {
-      const objControls = filterByCompartment(
-        infrasmithRaw.controls.filter((c) => isPlainObject(c)),
-        { compartment, enclaveId }
-      );
+      const objControls = filterControlsByCompartment(infrasmithRaw.controls, compartment, enclaveId);
       for (const c of objControls) {
         pushControl({
           id: c.id || `IS-CTRL-${controls.length + 1}`,
@@ -1420,10 +1456,7 @@ function collectEvidence(options = {}) {
     }
 
     if (Array.isArray(tinfoilRaw.controls)) {
-      const objControls = filterByCompartment(
-        tinfoilRaw.controls.filter((c) => isPlainObject(c)),
-        { compartment, enclaveId }
-      );
+      const objControls = filterControlsByCompartment(tinfoilRaw.controls, compartment, enclaveId);
       for (const c of objControls) {
         pushControl({
           id: c.id || `TF-CTRL-${controls.length + 1}`,

@@ -15,7 +15,7 @@ const { HARD_COPY_LOCK_RECOMMENDATION } = require('../hooks/ledger');
 
 const ENGINE_CLI_PATH = path.resolve(__dirname, '../engine/deal-engine.js');
 
-function makeSandbox() {
+function makeSandbox(t = null) {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dealmaker-engine-')));
   const homeDir = path.join(base, 'home');
   const cwd = path.join(base, 'repo');
@@ -39,7 +39,7 @@ function makeSandbox() {
     CREW_ACTIVE_PERSONA: 'dealmaker',
   };
 
-  return {
+  const sandbox = {
     base,
     homeDir,
     cwd,
@@ -51,6 +51,10 @@ function makeSandbox() {
       fs.rmSync(base, { recursive: true, force: true });
     },
   };
+  if (t && typeof t.after === 'function') {
+    t.after(() => sandbox.cleanup());
+  }
+  return sandbox;
 }
 
 function writeJson(root, relPath, obj) {
@@ -1653,6 +1657,274 @@ describe('DealMaker Deterministic Local Deal Engine (Phase 1 Test Suite)', () =>
       }
 
       assertSnapshotUnchanged(sb.cwd, before);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // 7. Phase 1 Verifier Hardening Regressions
+  // -------------------------------------------------------------------------
+  describe('7. Verifier Hardening Regressions (Protected Stores, INV-DC-10, UTF-8 Cap & Compartment Wall)', () => {
+    it('blocks case-insensitive, all 13 core Crew stores, .crew/.maestro/.sloptimize, and dot-JSON stores in --out', (t) => {
+      const sb = makeSandbox(t);
+      const blockedTargets = [
+        '.REDLINE.json',
+        './.Dealmaker.json',
+        '.AI-AUDIT/manifest.json',
+        '.GIT/config',
+        'sub/.git/config',
+        '.propellerhead.json',
+        '.neckbeard.json',
+        '.hipster.json',
+        '.cloutchaser.json',
+        '.crew/sparks.yaml',
+        '.maestro/cue.yaml',
+        '.sloptimize/cache.json',
+        '.custom-persona.json',
+        '.custom-inbox.jsonl',
+      ];
+      for (const target of blockedTargets) {
+        assert.throws(
+          () => dealEngine.resolveSafeOutputPath(sb.cwd, target, '.local/default.md'),
+          /protected Crew or Git path/i,
+          `Expected resolveSafeOutputPath to block protected target "${target}"`
+        );
+      }
+    });
+
+    it('enforces INV-DC-10 across FedRAMP levels, CMMC 2.0, ISO/IEC 27001, HIPAA compliant, verify-objections expired refs, and export-proposal MAP/exitCriteria', (t) => {
+      const sb = makeSandbox(t);
+      const unverifiedClaims = [
+        'We are FedRAMP Moderate authorized',
+        'We are FedRAMP High certified',
+        'We are CMMC 2.0 Level 2 certified',
+        'We are ISO/IEC 27001 certified',
+        'We are HIPAA compliant',
+      ];
+      for (const claim of unverifiedClaims) {
+        const res = evidenceLoader.applyHardCopyLock(claim, {
+          attestationStatus: { certified: false, certifiedFrameworks: [] },
+        });
+        assert.equal(res.locked, true, `Expected INV-DC-10 lock to trigger on "${claim}"`);
+        assert.ok(res.violations.length >= 1);
+        assert.ok(res.safeText.includes(evidenceLoader.HARD_COPY_LOCK_RECOMMENDATION));
+      }
+
+      // Expired SOC 2 + bare unverified HIPAA string + active CMMC Level 2
+      writeJson(sb.cwd, '.redline.json', {
+        approvedClaims: ['Deterministic local audit trail'],
+        blockedClaims: ['Guaranteed zero downtime'],
+        verifiedCertifications: ['HIPAA'],
+        auditorAttestations: [
+          {
+            id: 'ATT-SOC2-EXP',
+            framework: 'SOC 2 Type II',
+            auditor: 'Old CPA',
+            verified: true,
+            status: 'expired',
+            validUntil: '2020-01-01',
+          },
+          {
+            id: 'ATT-CMMC-ACT',
+            framework: 'CMMC 2.0 Level 2',
+            auditor: 'Accredited C3PAO',
+            verified: true,
+            status: 'active',
+            validUntil: '2099-01-01',
+          },
+        ],
+      });
+
+      const objRes = gateAuditors.verifyObjections(
+        {
+          objectionPlaybook: [
+            {
+              id: 'OBJ-EXP-SOC2',
+              objection: 'Are you SOC 2 certified?',
+              truthfulCounter: 'Sharing our workspace security summary.',
+              proofSource: 'redline:SOC 2 Type II',
+            },
+            {
+              id: 'OBJ-RAW-IDX',
+              objection: 'Send attestation 0?',
+              truthfulCounter: 'Sharing our workspace security summary.',
+              proofSource: 'redline:auditorAttestations[0]',
+            },
+            {
+              id: 'OBJ-BARE-HIPAA',
+              objection: 'Are you HIPAA certified?',
+              truthfulCounter: 'Sharing our workspace security summary.',
+              proofSource: 'redline:verifiedCertifications',
+            },
+            {
+              id: 'OBJ-BLOCKED-BRACKET',
+              objection: 'Zero downtime?',
+              truthfulCounter: 'Sharing our workspace security summary.',
+              proofSource: 'redline:blockedClaims[0]',
+            },
+            {
+              id: 'OBJ-VALID-CMMC',
+              objection: 'CMMC attestation?',
+              truthfulCounter: 'Active CMMC 2.0 Level 2 attestation verified in RedLine.',
+              proofSource: 'redline:auditorAttestations[1]',
+            },
+          ],
+        },
+        { cwd: sb.cwd, env: sb.env }
+      );
+      assert.equal(objRes.passed, false);
+      assert.ok(objRes.summary.invDc10Violations >= 3);
+      const byId = Object.fromEntries(objRes.entries.map((e) => [e.id, e]));
+      assert.equal(byId['OBJ-EXP-SOC2'].passed, false);
+      assert.equal(byId['OBJ-RAW-IDX'].passed, false);
+      assert.equal(byId['OBJ-BARE-HIPAA'].passed, false);
+      assert.equal(byId['OBJ-BLOCKED-BRACKET'].passed, false);
+      assert.equal(byId['OBJ-VALID-CMMC'].passed, true);
+
+      // export-proposal applies INV-DC-10 to painTrigger, pilotMap, and exitCriteria
+      const propRes = dealEngine.exportProposal(
+        {
+          accountSlug: 'hard-copy-prop',
+          listAnnualAcvUsd: 40000,
+          discountPct: 5,
+          annualBuyerValueUsd: 120000,
+          painTrigger: 'Buyer requires FedRAMP Moderate authorized deployment',
+          pilotMap: [
+            {
+              week: 'Week 1',
+              milestone: 'Prove HIPAA compliant telemetry pipeline',
+              exitSignal: 'Confirm ISO/IEC 27001 certified workspace',
+            },
+          ],
+          exitCriteria: ['Deliver SOC 2 Type II certified report by Week 4'],
+          format: 'json',
+        },
+        { cwd: sb.cwd, env: sb.env }
+      );
+      const exported = JSON.parse(
+        fs.readFileSync(path.join(sb.cwd, propRes.artifactPath), 'utf8')
+      );
+      assert.ok(!exported.painTrigger.includes('FedRAMP Moderate authorized'));
+      assert.ok(exported.painTrigger.includes(evidenceLoader.HARD_COPY_LOCK_RECOMMENDATION));
+      assert.ok(!exported.pilotMap[0].milestone.includes('HIPAA compliant'));
+      assert.ok(!exported.pilotMap[0].exitSignal.includes('ISO/IEC 27001 certified'));
+      assert.ok(!exported.exitCriteria[0].includes('SOC 2 Type II certified'));
+      assert.equal(exported.preflight.redlinePassed, false);
+      assert.equal(exported.preflight.redlineHardBlocked, true);
+      assert.equal(exported.preflight.gateStatus, 'NEEDS_REMEDIATION');
+    });
+
+    it('guarantees enforceOutputBudget Pass 3 & CLI frame strictly <= maxBytes even with huge artifactPath and multi-byte/escaped strings', (t) => {
+      const sb = makeSandbox(t);
+      const hugePayload = { ok: true, command: 'audit-pipeline' };
+      for (let i = 0; i < 500; i += 1) {
+        hugePayload[`k${i}`] = `value-${i}-${'x'.repeat(30)}`;
+      }
+      const hugeArt = `.local/${'a'.repeat(9000)}.json`;
+      const budgeted = dealEngine.enforceOutputBudget(hugePayload, {
+        maxBytes: dealEngine.MAX_ENGINE_OUTPUT_BYTES,
+        artifactPath: hugeArt,
+      });
+      assert.ok(
+        Buffer.byteLength(budgeted.json, 'utf8') <= dealEngine.MAX_ENGINE_OUTPUT_BYTES,
+        `Pass 3 exceeded 8192 bytes: ${budgeted.bytes}`
+      );
+      assert.equal(budgeted.truncated, true);
+      assert.doesNotThrow(() => JSON.parse(budgeted.json));
+
+      const escapedPayload = {
+        ok: true,
+        command: '\u0001'.repeat(200),
+        blob: '🚀'.repeat(400),
+      };
+      const tight = dealEngine.enforceOutputBudget(escapedPayload, {
+        maxBytes: 512,
+        artifactPath: `\u0001${'🚀'.repeat(200)}`,
+      });
+      assert.ok(
+        Buffer.byteLength(tight.json, 'utf8') <= 512,
+        `Tight UTF-8 budget exceeded 512 bytes: ${tight.bytes}`
+      );
+      assert.doesNotThrow(() => JSON.parse(tight.json));
+
+      // Verify CLI total stdout including trailing newline stays <= 8192 bytes
+      const cli = runCli(['status', '--json', '--cwd', sb.cwd], { cwd: sb.cwd, env: sb.env });
+      assert.equal(cli.status, 0);
+      assert.ok(Buffer.byteLength(cli.stdout, 'utf8') <= dealEngine.MAX_ENGINE_OUTPUT_BYTES);
+    });
+
+    it('prevents explicit --compartment commercial from inheriting regulated enclaveId, blocks cmmc-tagged peer controls, and redacts sensitive handoff envelopes', (t) => {
+      const sb = makeSandbox(t);
+      writeJson(sb.cwd, '.crew.json', {
+        compartment: 'cmmc',
+        enclaveId: 'dod-enclave-1',
+      });
+      writeJson(sb.cwd, '.dealmaker.json', {
+        schemaVersion: 1,
+        compartment: 'cmmc',
+        enclaveId: 'dod-enclave-1',
+        deals: [
+          {
+            id: 'DEAL-DOD-1',
+            accountSlug: 'dod-prime',
+            stage: 'proposal',
+            icpScore: 85,
+            estimatedAcvUsd: 100000,
+          },
+        ],
+      });
+      writeJson(sb.cwd, '.redline.json', {
+        approvedClaims: ['Commercial safe claim'],
+        controls: [
+          { id: 'CTRL-COMM', domain: 'compliance', summary: 'Commercial control', compartment: 'commercial' },
+          { id: 'CTRL-CMMC', domain: 'compliance', summary: 'Classified CMMC enclave control', compartment: 'cmmc' },
+        ],
+      });
+
+      const commEvidence = evidenceLoader.collectEvidence({
+        cwd: sb.cwd,
+        env: sb.env,
+        compartment: 'commercial',
+      });
+      assert.equal(commEvidence.compartment, 'commercial');
+      assert.equal(commEvidence.enclaveId, null);
+      assert.equal(commEvidence.isRegulated, false);
+      assert.equal(commEvidence.ledgerPresent, false);
+      assert.ok(
+        commEvidence.rejectedSources.some((r) => r.source === '.dealmaker.json' && r.reason === 'compartment-wall-blocked')
+      );
+      assert.ok(commEvidence.controls.some((c) => c.id === 'CTRL-COMM'));
+      assert.ok(!commEvidence.controls.some((c) => c.id === 'CTRL-CMMC'));
+
+      // Verify sensitive closed_won syncEnvelope is redacted rather than echoed raw
+      const sb2 = makeSandbox(t);
+      fs.mkdirSync(path.join(sb2.cwd, '.ai-audit'), { recursive: true });
+      writeJson(sb2.cwd, '.ai-audit/manifest.json', {
+        latestPrismRisk: 'high https://internal.corp.local/secret',
+      });
+      const pipe = gateAuditors.auditPipeline(
+        {
+          deals: [
+            {
+              id: 'DEAL-LEAK-1',
+              accountSlug: 'leak-acct',
+              stage: 'closed_won',
+              icpScore: 85,
+              estimatedAcvUsd: 50000,
+              discountPct: 5,
+              winProbabilityPct: 100,
+              verifiedExitCriteria: 'Signed MSA with token SG.abcdefghijklmnopqrstuv.1234567890abcdef1234567890abcdef',
+              redlinePreflightStatus: 'verified',
+              externalMessageStatus: 'draft-only',
+            },
+          ],
+        },
+        { cwd: sb2.cwd, env: sb2.env }
+      );
+      assert.equal(pipe.passed, false);
+      assert.equal(pipe.closedWonHandoffs.length, 1);
+      assert.equal(pipe.closedWonHandoffs[0].clean, false);
+      assert.ok(!JSON.stringify(pipe).includes('SG.abcdefghijklmnopqrstuv'));
+      assert.ok(!JSON.stringify(pipe).includes('internal.corp.local'));
     });
   });
 });

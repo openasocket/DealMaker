@@ -52,10 +52,12 @@ const {
 
 const {
   normalizeCompartmentValue,
+  normalizeFrameworkName,
   sanitizeText,
   sanitizeStringList,
   readSafeWorkspaceFile,
   readSafeWorkspaceJson,
+  isFrameworkCertified,
   applyHardCopyLock,
   collectEvidence,
 } = evidenceMod;
@@ -1228,7 +1230,8 @@ function auditPipeline(input = {}, options = {}) {
       if (!/^\[CREW-SYNC id=\S+ from=dealmaker to=userchamp,measureup kind=handoff vv=\S+\]/.test(handoff.syncEnvelope)) {
         handoffIssues.push('malformed [CREW-SYNC] header');
       }
-      if (findSensitiveViolation(handoff.syncEnvelope)) {
+      const hasSensitiveHandoff = Boolean(findSensitiveViolation(handoff.syncEnvelope));
+      if (hasSensitiveHandoff) {
         handoffIssues.push('sensitive data detected in [CREW-SYNC] envelope');
       }
 
@@ -1237,31 +1240,39 @@ function auditPipeline(input = {}, options = {}) {
         verifiedClosedWonAcvUsd = round2(verifiedClosedWonAcvUsd + estimatedAcvUsd);
       }
       handoffRecord = {
-        dealId: deal.id,
-        accountSlug: deal.accountSlug,
+        dealId: sanitizeText(deal.id, { maxLength: 64 }),
+        accountSlug: sanitizeText(deal.accountSlug, { maxLength: 64 }),
         clean: handoffClean,
         targets: ['userchamp', 'measureup'],
         shippedScopeCount: handoff.shippedScope.length,
-        excludedRoadmapItems: handoff.excludedRoadmapItems,
-        issues: handoffIssues,
-        syncEnvelope: handoff.syncEnvelope,
+        excludedRoadmapItems: sanitizeStringList(handoff.excludedRoadmapItems, null, 32, 160),
+        issues: handoffIssues.map((msg) => sanitizeText(msg, { maxLength: 220 })),
+        syncEnvelope: hasSensitiveHandoff
+          ? '[REDACTED:SENSITIVE_CONTENT]'
+          : sanitizeText(handoff.syncEnvelope, { maxLength: 512 }),
       };
       closedWonHandoffs.push(handoffRecord);
     }
+
+    const safeDealId = sanitizeText(deal.id, { maxLength: 64 });
+    const safeAccountSlug = sanitizeText(deal.accountSlug, { maxLength: 64 });
+    const safeRedlineStatus = sanitizeText(redlineStatus || 'pending-review', { maxLength: 48 });
 
     const dealFlagged = flags.length > 0;
     if (dealFlagged) {
       flaggedDealsCount += 1;
       if (topPushbackReasons.length < 4 && severities.some((s) => s === 'critical' || s === 'hard-block')) {
         topPushbackReasons.push(
-          `${deal.id} (${deal.accountSlug}): ${flags.map((f) => f.code).join(', ')}`
+          sanitizeText(`${safeDealId} (${safeAccountSlug}): ${flags.map((f) => f.code).join(', ')}`, {
+            maxLength: 200,
+          })
         );
       }
     }
 
     dealAudits.push({
-      id: deal.id,
-      accountSlug: deal.accountSlug,
+      id: safeDealId,
+      accountSlug: safeAccountSlug,
       stage,
       icpScore: deal.icpScore,
       estimatedAcvUsd,
@@ -1274,7 +1285,7 @@ function auditPipeline(input = {}, options = {}) {
       happyEarsFlagged,
       economicBuyerConfirmed: ebConfirmed,
       mapConfirmed,
-      redlinePreflightStatus: redlineStatus || 'pending-review',
+      redlinePreflightStatus: safeRedlineStatus,
       measureUpPassed: marginCheck.passed,
       effectiveGrossMarginPct: marginCheck.effectiveGrossMarginPct,
       externalMessageStatus: deal.externalMessageStatus,
@@ -1377,7 +1388,10 @@ function auditPipeline(input = {}, options = {}) {
       present: evidence.vibes.present,
       attestationsCount: evidence.vibes.attestationsCount,
       annotationsCount: evidence.vibes.annotationsCount,
-      latestPrismRisk: evidence.vibes.latestPrismRisk,
+      latestPrismRisk:
+        typeof evidence.vibes.latestPrismRisk === 'string' && evidence.vibes.latestPrismRisk.trim()
+          ? sanitizeText(evidence.vibes.latestPrismRisk, { maxLength: 64 }) || null
+          : null,
       readOnly: true,
       warnings: vibesWarnings,
     },
@@ -1403,7 +1417,50 @@ function auditPipeline(input = {}, options = {}) {
 // 3. verify-objections (Objection Playbook Shipped-Artifact & Proof-Source Verifier)
 // ---------------------------------------------------------------------------
 
-function resolvePeerReference(peerObj, refRaw, kind) {
+const REDLINE_ATTESTATION_KEYS = new Set([
+  'auditorattestations',
+  'auditorattestation',
+  'attestations',
+  'verifiedcertifications',
+]);
+
+function matchesActiveAttestation(candidate, activeAttestations) {
+  if (!Array.isArray(activeAttestations) || activeAttestations.length === 0) return false;
+  const activeKey = (a) =>
+    String((a && (a.normalizedFramework || normalizeFrameworkName(a.framework))) || '');
+  if (typeof candidate === 'string') {
+    const targetFw = normalizeFrameworkName(candidate);
+    if (!targetFw) return false;
+    return activeAttestations.some((a) => {
+      const k = activeKey(a);
+      return Boolean(k) && (k === targetFw || k.startsWith(`${targetFw}-`));
+    });
+  }
+  if (!isPlainObject(candidate)) return false;
+  const candFw = normalizeFrameworkName(candidate.framework || candidate.standard || candidate.name || '');
+  const candAuditor = sanitizeText(candidate.auditor || candidate.issuer || candidate.assessor || '', {
+    maxLength: 120,
+  }).toLowerCase();
+  const candReportId = candidate.reportId
+    ? sanitizeText(candidate.reportId, { maxLength: 64 }).toLowerCase()
+    : '';
+  const candStatus = String(candidate.status || '').trim().toLowerCase();
+  if (candStatus && candStatus !== 'active' && candStatus !== 'verified' && candStatus !== 'valid') {
+    return false;
+  }
+  if (candidate.verified === false || candidate.active === false) return false;
+  return activeAttestations.some((a) => {
+    if (candReportId && a.reportId && String(a.reportId).toLowerCase() === candReportId) return true;
+    const k = activeKey(a);
+    if (candFw && k === candFw) {
+      if (!candAuditor) return true;
+      return String(a.auditor || '').toLowerCase() === candAuditor;
+    }
+    return false;
+  });
+}
+
+function resolvePeerReference(peerObj, refRaw, kind, { evidence = null } = {}) {
   const ref = String(refRaw || '').trim();
   if (!isPlainObject(peerObj)) {
     return { resolved: false, reason: `Peer store .${kind}.json is absent` };
@@ -1422,12 +1479,95 @@ function resolvePeerReference(peerObj, refRaw, kind) {
       : { resolved: false, reason: `Peer store .${kind}.json has no verifiable proof entries` };
   }
 
+  const activeAttestations =
+    evidence && evidence.attestationStatus && Array.isArray(evidence.attestationStatus.activeAttestations)
+      ? evidence.attestationStatus.activeAttestations
+      : [];
+
   // 1. Direct dot-path or bracket-index lookup (e.g. proofPoints[0], compliancePosture, controls.RL-DPA)
   const pathTokens = ref
     .replace(/\[(\d+)\]/g, '.$1')
     .split('.')
     .filter(Boolean);
   if (pathTokens.length > 0) {
+    const topTokenLower = pathTokens[0].toLowerCase();
+    // Enforce INV-DC-10 on RedLine attestation / certification property paths
+    if (kind === 'redline' && REDLINE_ATTESTATION_KEYS.has(topTokenLower)) {
+      let cur = peerObj;
+      let found = true;
+      for (const tok of pathTokens) {
+        if (Array.isArray(cur) && /^\d+$/.test(tok)) {
+          const idx = Number(tok);
+          if (idx >= 0 && idx < cur.length) {
+            cur = cur[idx];
+          } else {
+            found = false;
+            break;
+          }
+        } else if (isPlainObject(cur) && Object.prototype.hasOwnProperty.call(cur, tok)) {
+          cur = cur[tok];
+        } else {
+          found = false;
+          break;
+        }
+      }
+      if (!found || cur === null || cur === undefined) {
+        return {
+          resolved: false,
+          invDc10: true,
+          reason: `Reference "redline:${ref}" does not resolve to an active verified auditor attestation (INV-DC-10).`,
+        };
+      }
+      if (Array.isArray(cur)) {
+        if (cur.length === 0) {
+          return {
+            resolved: false,
+            invDc10: true,
+            reason: `Reference "redline:${ref}" resolves to an empty attestation list (INV-DC-10).`,
+          };
+        }
+        const allVerified = cur.every((entry) => matchesActiveAttestation(entry, activeAttestations));
+        if (!allVerified) {
+          return {
+            resolved: false,
+            invDc10: true,
+            reason: `Reference "redline:${ref}" includes unverified or expired certification/attestation entries (INV-DC-10).`,
+          };
+        }
+        return { resolved: true, matchedBy: 'verified-attestation-path', value: activeAttestations };
+      }
+      if (
+        topTokenLower === 'verifiedcertifications' ||
+        (topTokenLower === 'auditorattestation' && pathTokens.length === 1) ||
+        (topTokenLower !== 'auditorattestation' && pathTokens.length === 2)
+      ) {
+        if (!matchesActiveAttestation(cur, activeAttestations)) {
+          return {
+            resolved: false,
+            invDc10: true,
+            reason: `Reference "redline:${ref}" points to an unverified or expired certification/attestation (INV-DC-10).`,
+          };
+        }
+        return { resolved: true, matchedBy: 'verified-attestation-path', value: cur };
+      }
+      // Sub-field under an attestation object (e.g. auditorAttestations[0].auditor or auditorAttestation.auditor)
+      const topVal = peerObj[pathTokens[0]];
+      const parentEntry =
+        isPlainObject(topVal)
+          ? topVal
+          : pathTokens.length >= 2 && Array.isArray(topVal) && /^\d+$/.test(pathTokens[1])
+            ? topVal[Number(pathTokens[1])]
+            : null;
+      if (!parentEntry || !matchesActiveAttestation(parentEntry, activeAttestations)) {
+        return {
+          resolved: false,
+          invDc10: true,
+          reason: `Reference "redline:${ref}" points inside an unverified or expired auditor attestation (INV-DC-10).`,
+        };
+      }
+      return { resolved: true, matchedBy: 'verified-attestation-path', value: cur };
+    }
+
     let cur = peerObj;
     let found = true;
     for (const tok of pathTokens) {
@@ -1475,8 +1615,8 @@ function resolvePeerReference(peerObj, refRaw, kind) {
     if (Array.isArray(peerObj.requiredClauses)) pool.push(...peerObj.requiredClauses);
     if (typeof peerObj.compliancePosture === 'string') pool.push(peerObj.compliancePosture);
     if (Array.isArray(peerObj.controls)) pool.push(...peerObj.controls);
-    if (Array.isArray(peerObj.auditorAttestations)) pool.push(...peerObj.auditorAttestations);
-    if (Array.isArray(peerObj.attestations)) pool.push(...peerObj.attestations);
+    // INV-DC-10: only verified, non-expired auditor attestations are eligible proof
+    if (activeAttestations.length > 0) pool.push(...activeAttestations);
   } else {
     for (const val of Object.values(peerObj)) {
       if (typeof val === 'string') pool.push(val);
@@ -1495,12 +1635,37 @@ function resolvePeerReference(peerObj, refRaw, kind) {
         return { resolved: true, matchedBy: 'pool-text' };
       }
     } else if (isPlainObject(item)) {
-      const fields = [item.id, item.key, item.framework, item.standard, item.title, item.summary, item.name]
+      const fields = [item.id, item.key, item.framework, item.normalizedFramework, item.reportId, item.standard, item.title, item.summary, item.name]
         .filter((x) => typeof x === 'string')
         .map((x) => x.toLowerCase());
       if (fields.some((f) => f === refLower || f.includes(refLower))) {
         return { resolved: true, matchedBy: 'pool-object', value: item };
       }
+    }
+  }
+
+  // Detect if a redline ref attempted to cite an expired/unverified attestation or uncertified framework
+  if (kind === 'redline') {
+    const rawAttestations = []
+      .concat(Array.isArray(peerObj.auditorAttestations) ? peerObj.auditorAttestations : [])
+      .concat(Array.isArray(peerObj.attestations) ? peerObj.attestations : [])
+      .concat(Array.isArray(peerObj.verifiedCertifications) ? peerObj.verifiedCertifications : []);
+    const matchedUnverifiedAttestation = rawAttestations.some((item) => {
+      if (typeof item === 'string') return item.toLowerCase().includes(refLower);
+      if (!isPlainObject(item)) return false;
+      const fields = [item.id, item.framework, item.standard, item.name]
+        .filter((x) => typeof x === 'string')
+        .map((x) => x.toLowerCase());
+      return fields.some((f) => f === refLower || f.includes(refLower));
+    });
+    const isFrameworkRef =
+      /\b(?:soc\s*2|cmmc|hipaa|iso(?:\/iec)?[\s-]*27001|pci[\s-]*dss|fedramp)\b/i.test(ref);
+    if (matchedUnverifiedAttestation || (isFrameworkRef && !isFrameworkCertified(evidence, ref))) {
+      return {
+        resolved: false,
+        invDc10: true,
+        reason: `Reference "redline:${ref}" cites an expired, unverified, or uncertified framework attestation (INV-DC-10).`,
+      };
     }
   }
 
@@ -1848,7 +2013,7 @@ function verifyObjections(input = {}, options = {}) {
           // Check if redline ref explicitly points to blockedClaims or unverified certification
           if (prefix === 'redline') {
             const restLower = rest.toLowerCase();
-            if (restLower === 'blockedclaims' || restLower.startsWith('blockedclaims.')) {
+            if (/^blockedclaims(?:$|[.\[])/.test(restLower)) {
               unresolvedPeerRefs += 1;
               proofChecks.push({
                 type: 'redline',
@@ -1886,7 +2051,7 @@ function verifyObjections(input = {}, options = {}) {
 
           if (prefix === 'storyteller') {
             const restLower = rest.toLowerCase();
-            if (restLower === 'forbiddenclaims' || restLower.startsWith('forbiddenclaims.')) {
+            if (/^forbiddenclaims(?:$|[.\[])/.test(restLower)) {
               unresolvedPeerRefs += 1;
               proofChecks.push({
                 type: 'storyteller',
@@ -1903,16 +2068,24 @@ function verifyObjections(input = {}, options = {}) {
             }
           }
 
-          const resolved = resolvePeerReference(peerObj, rest, prefix);
+          const resolved = resolvePeerReference(peerObj, rest, prefix, { evidence });
+          const failCode = resolved.invDc10
+            ? 'inv-dc-10-unverified-attestation-ref'
+            : `${prefix}-ref-unresolved`;
           proofChecks.push({
             type: prefix,
             ref: sanitizeText(rest || 'default', { maxLength: 96 }),
             verified: resolved.resolved,
-            code: resolved.resolved ? 'verified' : `${prefix}-ref-unresolved`,
+            code: resolved.resolved ? 'verified' : failCode,
           });
           if (!resolved.resolved) {
-            unresolvedPeerRefs += 1;
-            addFinding(`${prefix}-ref-unresolved`, 'critical', resolved.reason);
+            if (resolved.invDc10) {
+              invDc10Violations += 1;
+              addFinding(failCode, 'hard-block', resolved.reason);
+            } else {
+              unresolvedPeerRefs += 1;
+              addFinding(failCode, 'critical', resolved.reason);
+            }
           }
         } else if (prefix === 'tinfoil' || prefix === 'infrasmith' || prefix === 'measureup') {
           const peerObj = peerStoreMap[prefix];

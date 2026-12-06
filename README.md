@@ -292,4 +292,4 @@ node scripts/build-assets.js --force-raster
 
 DealMaker runs standalone or alongside the **13-Persona Crew Universe** (`HeadHoncho`, `RainMaker`, `PropellerHead`, `NeckBeard`, `Hipster`, `EdgeLord`, `InfraSmith`, `StoryTeller`, `CloutChaser`, `UserChamp`, `RedLine`, `MeasureUp`, `DealMaker`) and reads **[VIBES Protocol](https://www.itsavibe.ai)** provenance (`.ai-audit/`) strictly read-only. Explore the ecosystem at [thecrewis.here](https://thecrewis.here).
 
-Licensed under the [MIT License](./LICENSE).
+AGPL-3.0-only — see [LICENSE](./LICENSE). Commercial dual-licensing for proprietary or closed-source use is available via [thecrewis.here](https://thecrewis.here).

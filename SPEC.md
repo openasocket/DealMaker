@@ -19,7 +19,7 @@ DealMaker/
 ├── AGENTS.md                            # <= 110 lines core DealMaker ruleset (exact mirror of skills/dealmaker/SKILL.md body)
 ├── CREW_PROTOCOL.md                     # 13-persona interop, wire envelopes, single-owner store & unified 3-Tier Memory spec
 ├── INSTALL.md                           # 9-harness install, update, standby activation & Crew Presence Registry guide
-├── LICENSE                              # MIT License (copyright DealMaker contributors)
+├── LICENSE                              # GNU AGPL-3.0-only (verbatim FSF text)
 ├── README.md                            # Product overview, 3 gates, 9-harness install guide & Crew Universe integration
 ├── SPEC.md                              # This engineering specification
 ├── package.json                         # Zero-dependency Node >=18 package ("name": "dealmaker", "version": "0.1.9", bin.dealmaker-sync)

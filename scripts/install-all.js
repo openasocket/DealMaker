@@ -88,6 +88,9 @@ const SYNC_ITEMS = [
   'skills',
   'hooks',
   'lib',
+  'engine',
+  'connectors',
+  'scripts/install-tools.js',
   'assets',
   'favicon.ico',
 ];
@@ -174,6 +177,7 @@ function normalizeSelectedHarnesses(rawHarnesses) {
 }
 
 const SAFE_PERSONA_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
+const SAFE_TOOLING_SLUG_RE = /^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$/;
 const SAFE_THIRD_PARTY_PLUGIN_ID_RE = /^[A-Za-z0-9@][A-Za-z0-9._/@-]{0,127}$/;
 const SHELL_META_RE = /[&|;<>^%!`$\r\n\0"'()\t]/;
 // Allows parentheses so legitimate Windows paths like "Program Files (x86)" are not falsely rejected.
@@ -1035,6 +1039,67 @@ function resolveCrewConfigDir(home, env = process.env) {
   return path.join(configBase, 'crew');
 }
 
+function validateRepoRelativeToolingPath(rawPath, fieldName, repoRoot) {
+  if (typeof rawPath !== 'string' || !rawPath.trim()) {
+    throw new Error(`crew-persona.json ${fieldName} must be a non-empty relative path`);
+  }
+  if (rawPath !== rawPath.trim()) {
+    throw new Error(`crew-persona.json ${fieldName} must not have leading or trailing whitespace`);
+  }
+  if (CONTROL_CHAR_RE.test(rawPath)) {
+    throw new Error(`crew-persona.json ${fieldName} must not contain NUL or control characters`);
+  }
+  if (
+    rawPath.startsWith('/') ||
+    rawPath.startsWith('\\') ||
+    rawPath.startsWith('~') ||
+    rawPath.includes('\\') ||
+    /^[A-Za-z]:/.test(rawPath) ||
+    path.isAbsolute(rawPath) ||
+    path.posix.isAbsolute(rawPath) ||
+    path.win32.isAbsolute(rawPath)
+  ) {
+    throw new Error(
+      `crew-persona.json ${fieldName} must be a relative repo-contained path (got "${rawPath}")`
+    );
+  }
+  const segments = rawPath.split('/');
+  if (segments.some((seg) => seg === '' || seg === '.' || seg === '..')) {
+    throw new Error(
+      `crew-persona.json ${fieldName} must not contain traversal or empty path segments (got "${rawPath}")`
+    );
+  }
+  if (hasTrailingSpaceOrDot(rawPath)) {
+    throw new Error(
+      `crew-persona.json ${fieldName} must not contain trailing spaces or dots (got "${rawPath}")`
+    );
+  }
+  const resolvedRoot = path.resolve(repoRoot);
+  const candidate = path.resolve(resolvedRoot, ...segments);
+  if (!isContainedWithin(resolvedRoot, candidate)) {
+    throw new Error(
+      `crew-persona.json ${fieldName} escapes repository root (got "${rawPath}")`
+    );
+  }
+  assertNoSymlinksUnderRoot(candidate, resolvedRoot, `crew-persona.json ${fieldName}`);
+  return rawPath;
+}
+
+function validateToolingSlugArray(rawList, fieldName) {
+  if (!Array.isArray(rawList)) {
+    throw new Error(`crew-persona.json ${fieldName} must be an array of safe slug strings`);
+  }
+  for (let i = 0; i < rawList.length; i += 1) {
+    const item = rawList[i];
+    if (typeof item !== 'string' || !SAFE_TOOLING_SLUG_RE.test(item)) {
+      throw new Error(
+        `crew-persona.json ${fieldName}[${i}] must be a safe slug string matching ${SAFE_TOOLING_SLUG_RE}`
+      );
+    }
+  }
+  return rawList;
+}
+
 function loadAndValidatePersonaManifest(repoRoot) {
   const manifestPath = path.join(repoRoot, 'crew-persona.json');
   let rawText;
@@ -1149,6 +1214,24 @@ function loadAndValidatePersonaManifest(repoRoot) {
   }
   if (typeof manifest.installerScript !== 'string' || !manifest.installerScript.trim()) {
     throw new Error('crew-persona.json installerScript must be a non-empty string');
+  }
+
+  if (manifest.tooling !== undefined) {
+    if (!isPlainObject(manifest.tooling)) {
+      throw new Error('crew-persona.json tooling must be a plain object');
+    }
+    if (manifest.tooling.engine !== undefined) {
+      validateRepoRelativeToolingPath(manifest.tooling.engine, 'tooling.engine', repoRoot);
+    }
+    if (manifest.tooling.toolInstaller !== undefined) {
+      validateRepoRelativeToolingPath(manifest.tooling.toolInstaller, 'tooling.toolInstaller', repoRoot);
+    }
+    if (manifest.tooling.datasets !== undefined) {
+      validateToolingSlugArray(manifest.tooling.datasets, 'tooling.datasets');
+    }
+    if (manifest.tooling.foundryBuiltins !== undefined) {
+      validateToolingSlugArray(manifest.tooling.foundryBuiltins, 'tooling.foundryBuiltins');
+    }
   }
 
   return manifest;

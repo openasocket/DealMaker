@@ -42,5 +42,17 @@
     "flag": "--harness",
     "format": "csv",
     "harnesses": ["claude", "codex", "copilot", "grok", "antigravity", "gemini", "pi", "opencode", "cursor"]
+  },
+  "tooling": {
+    "engine": "engine/deal-engine.js",
+    "toolInstaller": "scripts/install-tools.js",
+    "datasets": [
+      "compliance-rubrics",
+      "csa-caiq-sig-lite",
+      "naics-sic-firmographics"
+    ],
+    "foundryBuiltins": [
+      "copy_readability_slop_lint"
+    ]
   }
 }

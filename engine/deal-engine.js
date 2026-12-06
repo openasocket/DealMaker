@@ -13,6 +13,7 @@
 //   7. verify-objections      — Objection Playbook shipped-artifact & proof-source verifier
 //   8. status                 — Compact workspace readiness, dataset sync & capability summary
 //   9. datasets               — Offline SHA-256-verified dataset status & bounded queries
+//  10. connectors             — Read-only CRM/firmographic connector templates (list|check|validate)
 //
 // Hard invariants:
 // - Strict <= 8192-byte UTF-8 stdout JSON cap (MAX_ENGINE_OUTPUT_BYTES)
@@ -40,6 +41,13 @@ const ensembleMod = require('../hooks/ensemble');
 const evidenceMod = require('./evidence-loader');
 const auditorsMod = require('./gate-auditors');
 const datasetsMod = require('./datasets');
+const connectorsMod = require('./connectors');
+
+const {
+  loadConnectorTemplates,
+  validateConnectorConfig,
+  checkConnectorReadiness,
+} = connectorsMod;
 
 const {
   DATASET_IDS,
@@ -2992,6 +3000,247 @@ function runDatasetsCommand(input = {}, options = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// 7. Read-Only CRM & Firmographic Connectors Subcommand (connectors [list|check|validate])
+// ---------------------------------------------------------------------------
+
+function hasCustomConnectorConfigPayload(data) {
+  if (!isPlainObject(data)) return false;
+  const metaOnlyKeys = new Set(['action', 'connector', 'connectorId', 'enclave', 'compartment', 'enclaveId', 'templatesPath']);
+  return Object.keys(data).some((k) => !metaOnlyKeys.has(k));
+}
+
+function runConnectorsCommand(input = {}, options = {}) {
+  const data = isPlainObject(input) ? input : {};
+  const subargs = Array.isArray(options.subargs) ? options.subargs : [];
+  const rawAction =
+    (subargs[0] ? String(subargs[0]).trim().toLowerCase() : '') ||
+    (options.action ? String(options.action).trim().toLowerCase() : '') ||
+    (data.action ? String(data.action).trim().toLowerCase() : '');
+
+  const action = rawAction || 'list';
+  if (action !== 'list' && action !== 'check' && action !== 'validate') {
+    const err = new Error(
+      `Unknown connectors subcommand "${action}". Expected "list", "check", or "validate".`
+    );
+    err.exitCode = 2;
+    throw err;
+  }
+
+  const ctx = resolveCompartmentContext(options, data);
+  const compartment = ctx.requestedCompartment || 'commercial';
+  const enclaveMode = Boolean(
+    ctx.enclaveFlag || REGULATED_COMPARTMENTS.includes(compartment)
+  );
+  const connectorId =
+    options.connector ||
+    data.connector ||
+    data.connectorId ||
+    (subargs[1] ? String(subargs[1]).trim().toLowerCase() : null) ||
+    null;
+
+  let templatesPath = options.templates || data.templatesPath || undefined;
+  if (templatesPath && !path.isAbsolute(String(templatesPath))) {
+    templatesPath = path.resolve(options.cwd || process.cwd(), String(templatesPath));
+  }
+
+  if (action === 'list') {
+    const loaded = loadConnectorTemplates({ templatesPath });
+    if (!loaded.ok) {
+      return {
+        ok: false,
+        command: 'connectors',
+        action: 'list',
+        status: loaded.status,
+        error: loaded.error,
+        violations: loaded.violations,
+        enclaveMode,
+        compartment,
+        count: 0,
+        connectors: [],
+        externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
+      };
+    }
+
+    let items = loaded.templates;
+    if (connectorId) {
+      items = items.filter((t) => t.id === connectorId);
+      if (items.length === 0) {
+        return {
+          ok: false,
+          command: 'connectors',
+          action: 'list',
+          status: 'unknown_connector',
+          exitCode: 2,
+          error: `Unknown connector "${sanitizeText(connectorId, { maxLength: 64 })}"`,
+          enclaveMode,
+          compartment,
+          count: 0,
+          connectors: [],
+          externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
+        };
+      }
+    }
+
+    const wrapped = {
+      ok: true,
+      command: 'connectors',
+      action: 'list',
+      schemaVersion: loaded.schemaVersion,
+      contract: loaded.contract,
+      defaultReadOnly: loaded.defaultReadOnly,
+      enclavePolicy: loaded.enclavePolicy,
+      enclaveMode,
+      compartment,
+      maxOutputBytes: MAX_ENGINE_OUTPUT_BYTES,
+      count: items.length,
+      connectors: items.map((t) => ({
+        id: t.id,
+        name: t.name,
+        category: t.category,
+        transport: t.transport,
+        readOnly: t.readOnly,
+        requiredEnvVars: t.requiredEnvVars,
+        optionalEnvVars: t.optionalEnvVars,
+        allowedReadOperations: t.allowedReadOperations,
+        blockedWriteOperations: t.blockedWriteOperations,
+        enclaveAllowed: t.enclaveAllowed,
+        maxResponseBytes: t.maxResponseBytes,
+        fenceTag: t.fenceTag,
+      })),
+      externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
+    };
+
+    if (options.out) {
+      return maybeWriteAuditorArtifact(wrapped, options, `${LOCAL_EXPORT_DIR}/connectors-list.json`);
+    }
+    return wrapped;
+  }
+
+  if (action === 'check') {
+    const res = checkConnectorReadiness(options.env || process.env, {
+      enclave: enclaveMode,
+      compartment,
+      connectorId,
+      templatesPath,
+    });
+    const wrapped = Object.assign({}, res, {
+      command: 'connectors',
+      action: 'check',
+      externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
+    });
+    if (options.out && wrapped.ok) {
+      return maybeWriteAuditorArtifact(wrapped, options, `${LOCAL_EXPORT_DIR}/connectors-check.json`);
+    }
+    return wrapped;
+  }
+
+  // action === 'validate'
+  if (hasCustomConnectorConfigPayload(data)) {
+    if (Array.isArray(data.connectors)) {
+      const results = data.connectors.map((cfg, idx) => {
+        const v = validateConnectorConfig(cfg, { enclave: enclaveMode, compartment });
+        return Object.assign({ index: idx }, v);
+      });
+      const validCount = results.filter((r) => r.ok).length;
+      const wrapped = {
+        ok: validCount === results.length,
+        command: 'connectors',
+        action: 'validate',
+        enclaveMode,
+        compartment,
+        count: results.length,
+        validCount,
+        invalidCount: results.length - validCount,
+        results,
+        externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
+      };
+      if (options.out && wrapped.ok) {
+        return maybeWriteAuditorArtifact(wrapped, options, `${LOCAL_EXPORT_DIR}/connectors-validate.json`);
+      }
+      return wrapped;
+    }
+
+    const res = validateConnectorConfig(data, { enclave: enclaveMode, compartment });
+    const wrapped = Object.assign({}, res, {
+      command: 'connectors',
+      action: 'validate',
+      compartment,
+      externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
+    });
+    if (options.out && wrapped.ok) {
+      return maybeWriteAuditorArtifact(wrapped, options, `${LOCAL_EXPORT_DIR}/connectors-validate.json`);
+    }
+    return wrapped;
+  }
+
+  const loaded = loadConnectorTemplates({ templatesPath });
+  if (!loaded.ok) {
+    return {
+      ok: false,
+      command: 'connectors',
+      action: 'validate',
+      status: loaded.status,
+      error: loaded.error,
+      violations: loaded.violations,
+      enclaveMode,
+      compartment,
+      count: 0,
+      validCount: 0,
+      invalidCount: 0,
+      results: [],
+      externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
+    };
+  }
+
+  let targets = loaded.templates;
+  if (connectorId) {
+    targets = targets.filter((t) => t.id === connectorId);
+    if (targets.length === 0) {
+      return {
+        ok: false,
+        command: 'connectors',
+        action: 'validate',
+        status: 'unknown_connector',
+        exitCode: 2,
+        error: `Unknown connector "${sanitizeText(connectorId, { maxLength: 64 })}"`,
+        enclaveMode,
+        compartment,
+        count: 0,
+        validCount: 0,
+        invalidCount: 0,
+        results: [],
+        externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
+      };
+    }
+  }
+
+  const results = targets.map((tpl) =>
+    validateConnectorConfig(tpl, {
+      enclave: enclaveMode,
+      compartment,
+      isTemplate: true,
+    })
+  );
+  const validCount = results.filter((r) => r.ok).length;
+  const wrapped = {
+    ok: validCount === results.length,
+    command: 'connectors',
+    action: 'validate',
+    enclaveMode,
+    compartment,
+    count: results.length,
+    validCount,
+    invalidCount: results.length - validCount,
+    results,
+    externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
+  };
+  if (options.out && wrapped.ok) {
+    return maybeWriteAuditorArtifact(wrapped, options, `${LOCAL_EXPORT_DIR}/connectors-validate.json`);
+  }
+  return wrapped;
+}
+
+// ---------------------------------------------------------------------------
 // Extensible Subcommand Registry & CLI Runner
 // ---------------------------------------------------------------------------
 
@@ -3027,6 +3276,7 @@ const ENGINE_COMMANDS = {
   'verify-objections': (input, opts) =>
     maybeWriteAuditorArtifact(verifyObjections(input, opts), opts, `${LOCAL_EXPORT_DIR}/objections-audit.json`),
   datasets: (input, opts) => runDatasetsCommand(input, opts),
+  connectors: (input, opts) => runConnectorsCommand(input, opts),
   status: (_input, opts) => getStatus(opts),
 };
 
@@ -3057,6 +3307,8 @@ function parseCliArgs(argv) {
     code: undefined,
     sql: undefined,
     regulatedOnly: false,
+    connector: undefined,
+    templates: undefined,
     help: false,
   };
 
@@ -3080,6 +3332,8 @@ function parseCliArgs(argv) {
     '--sic',
     '--code',
     '--sql',
+    '--connector',
+    '--templates',
   ]);
 
   let i = 0;
@@ -3209,6 +3463,12 @@ function assignValueFlag(opts, flagName, value) {
     case '--sql':
       opts.sql = value;
       break;
+    case '--connector':
+      opts.connector = value;
+      break;
+    case '--templates':
+      opts.templates = value;
+      break;
     default:
       throw new Error(`Unknown CLI flag: ${flagName}`);
   }
@@ -3252,6 +3512,7 @@ function formatHelpText() {
     '  audit-pipeline           Audit .dealmaker.json weighted ACV, happy-ears, floors & closed_won handoffs',
     '  verify-objections        Verify objectionPlaybook shipped/peer proofSource paths & truthfulness',
     '  datasets [status|query]  Inspect or query offline SHA-256-verified datasets (<= 8192B JSON cap)',
+    '  connectors [list|check|validate] Inspect, check env readiness, or validate read-only connector configs',
     '  status                   Emit compact JSON summary of peers, evidence, datasets, and capabilities',
     '',
     'Options:',
@@ -3277,6 +3538,8 @@ function formatHelpText() {
     '  --code <code>            Generic NAICS/SIC code for score-icp / firmographics lookup',
     '  --regulated-only         Filter naics-sic-firmographics to regulated sectors only',
     '  --sql <query>            Read-only DuckDB SELECT/WITH guard check (enclave-safe)',
+    '  --connector <id>         Filter connectors list/check/validate by connector ID',
+    '  --templates <path>       Custom connector templates JSON file path (O_NOFOLLOW bounded)',
     '  --help, -h               Show this help text',
   ].join('\n');
 }
@@ -3364,6 +3627,8 @@ function main(argv = process.argv.slice(2)) {
       code: parsed.code,
       sql: parsed.sql,
       regulatedOnly: parsed.regulatedOnly,
+      connector: parsed.connector,
+      templates: parsed.templates,
       subargs: parsed.subargs,
       strictSymlinks: false,
       maxOutputBytes: cliMaxJsonBytes,
@@ -3420,6 +3685,7 @@ module.exports = {
   auditPipeline,
   verifyObjections,
   runDatasetsCommand,
+  runConnectorsCommand,
   getStatus,
   parseCliArgs,
   runCommand,

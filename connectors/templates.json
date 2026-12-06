@@ -1,0 +1,296 @@
+{
+  "schemaVersion": 1,
+  "contract": "crew.mcp_connectors.v1",
+  "persona": "dealmaker",
+  "defaultReadOnly": true,
+  "enclavePolicy": "block-external",
+  "externalMessageLock": "draft-only",
+  "defaultMaxResponseBytes": 8192,
+  "defaultFenceTag": "untrusted_external_human_data",
+  "connectors": [
+    {
+      "id": "hubspot",
+      "name": "HubSpot CRM (Read-Only)",
+      "category": "crm",
+      "description": "Read-only HubSpot CRM accounts, deals, and engagement notes via env-var scoped private app token.",
+      "transport": "mcp",
+      "readOnly": true,
+      "requiredEnvVars": [
+        "HUBSPOT_READONLY_TOKEN"
+      ],
+      "optionalEnvVars": [],
+      "allowedMethods": [
+        "GET"
+      ],
+      "allowedReadOperations": [
+        "list_accounts",
+        "get_account",
+        "list_deals",
+        "get_deal",
+        "list_notes",
+        "search_accounts",
+        "search_deals"
+      ],
+      "blockedWriteOperations": [
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+        "create_account",
+        "update_account",
+        "create_deal",
+        "update_deal",
+        "delete_deal",
+        "create_note",
+        "send_email",
+        "send_message"
+      ],
+      "allowedHosts": [
+        "api.hubapi.com"
+      ],
+      "enclaveAllowed": false,
+      "maxResponseBytes": 8192,
+      "fenceTag": "untrusted_external_human_data",
+      "mcpContract": {
+        "serverName": "dealmaker-hubspot-readonly",
+        "authMode": "env-ref-only",
+        "writeToolsDisabled": true,
+        "externalMessageConfirmRequired": true
+      }
+    },
+    {
+      "id": "attio",
+      "name": "Attio CRM (Read-Only)",
+      "category": "crm",
+      "description": "Read-only Attio workspace records, lists, and notes via env-var scoped read-only API token.",
+      "transport": "mcp",
+      "readOnly": true,
+      "requiredEnvVars": [
+        "ATTIO_READONLY_TOKEN"
+      ],
+      "optionalEnvVars": [],
+      "allowedMethods": [
+        "GET"
+      ],
+      "allowedReadOperations": [
+        "list_records",
+        "get_record",
+        "list_lists",
+        "get_list_entries",
+        "list_notes",
+        "search_records"
+      ],
+      "blockedWriteOperations": [
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+        "create_record",
+        "update_record",
+        "delete_record",
+        "upsert_record",
+        "create_note",
+        "send_email",
+        "send_message"
+      ],
+      "allowedHosts": [
+        "api.attio.com"
+      ],
+      "enclaveAllowed": false,
+      "maxResponseBytes": 8192,
+      "fenceTag": "untrusted_external_human_data",
+      "mcpContract": {
+        "serverName": "dealmaker-attio-readonly",
+        "authMode": "env-ref-only",
+        "writeToolsDisabled": true,
+        "externalMessageConfirmRequired": true
+      }
+    },
+    {
+      "id": "salesforce",
+      "name": "Salesforce CRM (Read-Only)",
+      "category": "crm",
+      "description": "Read-only Salesforce SOQL SELECT and opportunity/account inspection via env-var instance host and token.",
+      "transport": "mcp",
+      "readOnly": true,
+      "requiredEnvVars": [
+        "SALESFORCE_INSTANCE_URL",
+        "SALESFORCE_READONLY_TOKEN"
+      ],
+      "optionalEnvVars": [],
+      "allowedMethods": [
+        "GET"
+      ],
+      "allowedReadOperations": [
+        "soql_select_readonly",
+        "list_opportunities",
+        "get_opportunity",
+        "list_accounts",
+        "get_account",
+        "describe_sobject"
+      ],
+      "blockedWriteOperations": [
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+        "create_opportunity",
+        "update_opportunity",
+        "delete_opportunity",
+        "update_deal",
+        "upsert_sobject",
+        "send_email",
+        "send_message"
+      ],
+      "allowedHosts": [
+        "*.my.salesforce.com",
+        "*.salesforce.com"
+      ],
+      "enclaveAllowed": false,
+      "maxResponseBytes": 8192,
+      "fenceTag": "untrusted_external_human_data",
+      "mcpContract": {
+        "serverName": "dealmaker-salesforce-readonly",
+        "authMode": "env-ref-only",
+        "writeToolsDisabled": true,
+        "externalMessageConfirmRequired": true
+      }
+    },
+    {
+      "id": "sec-edgar",
+      "name": "SEC EDGAR Public Filings (Read-Only)",
+      "category": "firmographic",
+      "description": "Read-only public 10-K, 10-Q, and 8-K firmographic filings via declared SEC EDGAR User-Agent env var.",
+      "transport": "https-readonly",
+      "readOnly": true,
+      "requiredEnvVars": [
+        "SEC_EDGAR_USER_AGENT"
+      ],
+      "optionalEnvVars": [],
+      "allowedMethods": [
+        "GET",
+        "HEAD"
+      ],
+      "allowedReadOperations": [
+        "get_company_submissions",
+        "get_company_facts",
+        "search_filings_10k_10q_8k",
+        "get_filing_metadata"
+      ],
+      "blockedWriteOperations": [
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+        "submit_filing",
+        "send_email",
+        "send_message"
+      ],
+      "allowedHosts": [
+        "data.sec.gov",
+        "efts.sec.gov"
+      ],
+      "enclaveAllowed": false,
+      "maxResponseBytes": 8192,
+      "fenceTag": "untrusted_external_human_data",
+      "mcpContract": {
+        "serverName": "dealmaker-sec-edgar-readonly",
+        "authMode": "env-ref-only",
+        "writeToolsDisabled": true,
+        "externalMessageConfirmRequired": true
+      }
+    },
+    {
+      "id": "opencorporates-gleif",
+      "name": "OpenCorporates & GLEIF Registry (Read-Only)",
+      "category": "firmographic",
+      "description": "Read-only public legal entity and LEI registry lookup with optional OpenCorporates API token env var.",
+      "transport": "https-readonly",
+      "readOnly": true,
+      "requiredEnvVars": [],
+      "optionalEnvVars": [
+        "OPENCORPORATES_API_TOKEN"
+      ],
+      "allowedMethods": [
+        "GET",
+        "HEAD"
+      ],
+      "allowedReadOperations": [
+        "lookup_legal_entity",
+        "search_companies",
+        "lookup_lei_record",
+        "get_entity_filings_summary"
+      ],
+      "blockedWriteOperations": [
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+        "create_entity",
+        "update_entity",
+        "send_email",
+        "send_message"
+      ],
+      "allowedHosts": [
+        "api.opencorporates.com",
+        "api.gleif.org"
+      ],
+      "enclaveAllowed": false,
+      "maxResponseBytes": 8192,
+      "fenceTag": "untrusted_external_human_data",
+      "mcpContract": {
+        "serverName": "dealmaker-opencorporates-gleif-readonly",
+        "authMode": "env-ref-only",
+        "writeToolsDisabled": true,
+        "externalMessageConfirmRequired": true
+      }
+    },
+    {
+      "id": "github-org-signals",
+      "name": "GitHub Public Org Signals (Read-Only)",
+      "category": "firmographic",
+      "description": "Read-only public organization stack, repository, and CI signals via env-var scoped GitHub token.",
+      "transport": "https-readonly",
+      "readOnly": true,
+      "requiredEnvVars": [
+        "GITHUB_TOKEN"
+      ],
+      "optionalEnvVars": [],
+      "allowedMethods": [
+        "GET",
+        "HEAD"
+      ],
+      "allowedReadOperations": [
+        "get_org_profile",
+        "list_public_repos",
+        "get_repo_languages",
+        "list_public_workflows",
+        "get_org_security_advisories"
+      ],
+      "blockedWriteOperations": [
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+        "create_issue",
+        "update_repo",
+        "delete_repo",
+        "create_pull_request",
+        "send_email",
+        "send_message"
+      ],
+      "allowedHosts": [
+        "api.github.com"
+      ],
+      "enclaveAllowed": false,
+      "maxResponseBytes": 8192,
+      "fenceTag": "untrusted_external_human_data",
+      "mcpContract": {
+        "serverName": "dealmaker-github-org-signals-readonly",
+        "authMode": "env-ref-only",
+        "writeToolsDisabled": true,
+        "externalMessageConfirmRequired": true
+      }
+    }
+  ]
+}

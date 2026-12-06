@@ -70,11 +70,19 @@ const REQUIRED_FILES = [
   // Crew Universe & Crew Spark manifests
   '.crew/universe-links.json',
   '.crew/sparks.example.yaml',
+  // Deterministic local engine & read-only connector templates
+  'engine/evidence-loader.js',
+  'engine/deal-engine.js',
+  'engine/gate-auditors.js',
+  'engine/datasets.js',
+  'engine/connectors.js',
+  'connectors/templates.json',
   // Scripts
   'scripts/antigravity-mode.js',
   'scripts/codex-config.js',
   'scripts/cursor-sync.js',
   'scripts/install-all.js',
+  'scripts/install-tools.js',
   'scripts/build-assets.js',
 ];
 
@@ -446,6 +454,9 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
     assert.ok(pkg.files.includes('assets/*.svg'), 'package.json files must include assets/*.svg');
     assert.ok(pkg.files.includes('.cursor-plugin/'), 'package.json files must include .cursor-plugin/');
     assert.ok(pkg.files.includes('scripts/install-all.js'), 'package.json files must include scripts/install-all.js');
+    assert.ok(pkg.files.includes('scripts/install-tools.js'), 'package.json files must include scripts/install-tools.js');
+    assert.ok(pkg.files.includes('engine/'), 'package.json files must include engine/');
+    assert.ok(pkg.files.includes('connectors/'), 'package.json files must include connectors/');
     for (const forbidden of [
       'test/',
       '.maestro/',
@@ -638,6 +649,12 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
       flag: '--harness',
       format: 'csv',
       harnesses: ['claude', 'codex', 'copilot', 'grok', 'antigravity', 'gemini', 'pi', 'opencode', 'cursor'],
+    });
+    assert.deepEqual(manifest.tooling, {
+      engine: 'engine/deal-engine.js',
+      toolInstaller: 'scripts/install-tools.js',
+      datasets: ['compliance-rubrics', 'csa-caiq-sig-lite', 'naics-sic-firmographics'],
+      foundryBuiltins: ['copy_readability_slop_lint'],
     });
   });
 });

@@ -3026,10 +3026,16 @@ function runConnectorsCommand(input = {}, options = {}) {
     throw err;
   }
 
+  const envObj = options.env || process.env;
   const ctx = resolveCompartmentContext(options, data);
-  const compartment = ctx.requestedCompartment || 'commercial';
+  const envEnclave = String((envObj && envObj.CREW_ENCLAVE) || '').trim() === '1';
+  const rawEnvCompartment =
+    !options.compartment && !data.compartment && envObj && typeof envObj.CREW_COMPARTMENT === 'string' && envObj.CREW_COMPARTMENT.trim()
+      ? envObj.CREW_COMPARTMENT.trim().toLowerCase()
+      : null;
+  const compartment = ctx.requestedCompartment || rawEnvCompartment || 'commercial';
   const enclaveMode = Boolean(
-    ctx.enclaveFlag || REGULATED_COMPARTMENTS.includes(compartment)
+    ctx.enclaveFlag || envEnclave || REGULATED_COMPARTMENTS.includes(compartment) || !ALLOWED_COMPARTMENTS.includes(compartment)
   );
   const connectorId =
     options.connector ||
@@ -3038,13 +3044,18 @@ function runConnectorsCommand(input = {}, options = {}) {
     (subargs[1] ? String(subargs[1]).trim().toLowerCase() : null) ||
     null;
 
+  const workspaceRoot = path.resolve(options.cwd || process.cwd());
   let templatesPath = options.templates || data.templatesPath || undefined;
-  if (templatesPath && !path.isAbsolute(String(templatesPath))) {
-    templatesPath = path.resolve(options.cwd || process.cwd(), String(templatesPath));
+  let templatesBoundaryDir;
+  if (templatesPath) {
+    templatesBoundaryDir = workspaceRoot;
+    if (!path.isAbsolute(String(templatesPath))) {
+      templatesPath = path.resolve(workspaceRoot, String(templatesPath));
+    }
   }
 
   if (action === 'list') {
-    const loaded = loadConnectorTemplates({ templatesPath });
+    const loaded = loadConnectorTemplates({ templatesPath, boundaryDir: templatesBoundaryDir });
     if (!loaded.ok) {
       return {
         ok: false,
@@ -3117,11 +3128,12 @@ function runConnectorsCommand(input = {}, options = {}) {
   }
 
   if (action === 'check') {
-    const res = checkConnectorReadiness(options.env || process.env, {
+    const res = checkConnectorReadiness(envObj, {
       enclave: enclaveMode,
       compartment,
       connectorId,
       templatesPath,
+      boundaryDir: templatesBoundaryDir,
     });
     const wrapped = Object.assign({}, res, {
       command: 'connectors',
@@ -3173,7 +3185,7 @@ function runConnectorsCommand(input = {}, options = {}) {
     return wrapped;
   }
 
-  const loaded = loadConnectorTemplates({ templatesPath });
+  const loaded = loadConnectorTemplates({ templatesPath, boundaryDir: templatesBoundaryDir });
   if (!loaded.ok) {
     return {
       ok: false,

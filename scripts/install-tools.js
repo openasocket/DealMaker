@@ -24,11 +24,12 @@ const DEFAULT_TIMEOUT_MS = 300000;
 const VALID_CATEGORIES = Object.freeze(new Set(['data', 'export', 'all']));
 
 // Keys stripped from every child subprocess environment (case-insensitive).
-// In addition, scrubChildEnv strips EVERY key starting with DYLD_ (case-insensitive).
+// In addition, scrubChildEnv strips EVERY key starting with DYLD_, LD_, or BASH_FUNC_ (case-insensitive).
 const SCRUBBED_ENV_KEYS = Object.freeze(new Set([
   'NODE_OPTIONS',
   'LD_PRELOAD',
   'LD_LIBRARY_PATH',
+  'LD_AUDIT',
   'DYLD_INSERT_LIBRARIES',
   'DYLD_LIBRARY_PATH',
   'DYLD_FALLBACK_LIBRARY_PATH',
@@ -37,6 +38,16 @@ const SCRUBBED_ENV_KEYS = Object.freeze(new Set([
   'PROMPT_COMMAND',
   'GIT_SSH_COMMAND',
   'GIT_EXEC_PATH',
+  'GIT_EXTERNAL_DIFF',
+  'GIT_ASKPASS',
+  'GIT_CONFIG_PARAMETERS',
+  'RUBYOPT',
+  'RUBYLIB',
+  'RUSTC_WRAPPER',
+  'CARGO_BUILD_RUSTC_WRAPPER',
+  'PERL5OPT',
+  'PYTHONSTARTUP',
+  'ZDOTDIR',
 ]));
 
 // Mandatory flags for any optional headless Chrome / CDP HTML-to-PDF preview invocation
@@ -198,12 +209,25 @@ function scrubChildEnv(env = process.env) {
   }
   for (const [key, value] of Object.entries(env)) {
     const upper = String(key).toUpperCase();
-    if (SCRUBBED_ENV_KEYS.has(upper) || upper.startsWith('DYLD_')) {
+    if (
+      SCRUBBED_ENV_KEYS.has(upper) ||
+      upper.startsWith('DYLD_') ||
+      upper.startsWith('LD_') ||
+      upper.startsWith('BASH_FUNC_')
+    ) {
       continue;
     }
     clean[key] = value;
   }
   return clean;
+}
+
+function platformBasename(binPath, platform) {
+  const raw = String(binPath || '');
+  if (!raw) return '';
+  return platform === 'win32'
+    ? path.win32.basename(raw)
+    : path.posix.basename(raw);
 }
 
 function isEnclaveMode(env = process.env, explicitEnclave) {
@@ -500,7 +524,7 @@ function resolveInstallCommand(toolId, {
         manager: strat.manager,
         binary: managers.sudo,
         args: [mgrBin, ...strat.args],
-        display: `sudo ${path.basename(mgrBin)} ${strat.args.join(' ')}`,
+        display: `sudo ${platformBasename(mgrBin, plat)} ${strat.args.join(' ')}`,
         needsRoot: true,
         usesSudo: true,
         note: strat.note || null,
@@ -512,7 +536,7 @@ function resolveInstallCommand(toolId, {
       manager: strat.manager,
       binary: mgrBin,
       args: [...strat.args],
-      display: `${path.basename(mgrBin)} ${strat.args.join(' ')}`,
+      display: `${platformBasename(mgrBin, plat)} ${strat.args.join(' ')}`,
       needsRoot: Boolean(strat.needsRoot),
       usesSudo: false,
       note: strat.note || null,
@@ -661,9 +685,17 @@ function resolveWindowsSafeInvocation(binary, args, env = process.env, options =
     return { binary, args: Array.isArray(args) ? [...args] : [] };
   }
   const siblingPs1 = `${binary.slice(0, -4)}.ps1`;
-  const exists = typeof options.existsSync === 'function'
-    ? options.existsSync(siblingPs1)
-    : fs.existsSync(siblingPs1);
+  let exists = false;
+  if (typeof options.existsSync === 'function') {
+    exists = Boolean(options.existsSync(siblingPs1));
+  } else {
+    try {
+      const st = fs.lstatSync(siblingPs1);
+      exists = !st.isSymbolicLink() && st.isFile();
+    } catch {
+      exists = false;
+    }
+  }
   if (exists) {
     const pwsh =
       findExecutable('pwsh', env, { platform, findBinary: options.findBinary }) ||
@@ -679,7 +711,16 @@ function resolveWindowsSafeInvocation(binary, args, env = process.env, options =
 
 function sanitizeTextForReport(text, maxLength = 240) {
   return String(text || '')
-    .replace(/(?:[A-Za-z]:\\|\/)(?:[^\s:'"`<>|]+[/\\])+[^\s:'"`<>|]*/g, '<local-path>')
+    .replace(
+      /(https?:\/\/[^\s"'<>|]+)|((?:^|[\s"'(=:,\[])(?:[A-Za-z]:\\[^\s:'"`<>|]+|\/(?:[^\s:'"`<>|/]+\/)+[^\s:'"`<>|]*))/g,
+      (match, url, localPathMatch) => {
+        if (url) return url;
+        if (localPathMatch && /^[\s"'(=:,\[]/.test(localPathMatch)) {
+          return `${localPathMatch[0]}<local-path>`;
+        }
+        return '<local-path>';
+      }
+    )
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, maxLength);
@@ -798,7 +839,7 @@ function runInstaller(options = {}) {
   const failedCount = results.filter((r) => r.status === 'failed').length;
   const manualCount = results.filter((r) => r.status === 'manual-required').length;
   const enclaveOnlyCount = results.filter((r) => r.status === 'enclave-offline-check-only').length;
-  const ok = dryRun ? true : failedCount === 0;
+  const ok = dryRun ? true : (failedCount === 0 && manualCount === 0);
 
   return {
     ok,
@@ -823,7 +864,17 @@ function runInstaller(options = {}) {
   };
 }
 
-function toPublicJsonResult(rec) {
+function toPublicJsonResult(rec, platform = process.platform) {
+  const publicArgs = Array.isArray(rec.args)
+    ? rec.args.map((arg, idx) => {
+      const s = String(arg);
+      if (idx === 0 && rec.usesSudo) {
+        return platformBasename(s, platform);
+      }
+      return sanitizeTextForReport(s, 200);
+    })
+    : [];
+
   return {
     id: rec.id,
     category: rec.category,
@@ -834,8 +885,8 @@ function toPublicJsonResult(rec) {
     status: rec.status,
     ok: Boolean(rec.ok),
     manager: rec.manager || null,
-    command: rec.command || null,
-    args: Array.isArray(rec.args) ? rec.args : [],
+    command: rec.command ? sanitizeTextForReport(rec.command, 240) : null,
+    args: publicArgs,
     needsRoot: Boolean(rec.needsRoot),
     usesSudo: Boolean(rec.usesSudo),
     homepage: rec.homepage || null,
@@ -851,6 +902,7 @@ function toPublicJsonResult(rec) {
 function formatJsonReport(report, options = {}) {
   const maxBytes = Math.max(512, Number(options.maxBytes) || MAX_JSON_REPORT_BYTES);
   const byteLen = (str) => Buffer.byteLength(str, 'utf8');
+  const plat = report && report.platform ? report.platform : process.platform;
 
   const payload = {
     ok: Boolean(report.ok),
@@ -861,7 +913,7 @@ function formatJsonReport(report, options = {}) {
     enclave: Boolean(report.enclave),
     managers: Array.isArray(report.managers) ? report.managers : [],
     summary: report.summary,
-    results: (report.results || []).map(toPublicJsonResult),
+    results: (report.results || []).map((rec) => toPublicJsonResult(rec, plat)),
   };
 
   const pretty = `${JSON.stringify(payload, null, 2)}\n`;

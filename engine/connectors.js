@@ -54,6 +54,9 @@ const CONNECTOR_ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const ENV_VAR_NAME_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
 const SAFE_HOST_RE = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 
+const SAFE_HTTP_METHODS = Object.freeze(['GET', 'HEAD', 'OPTIONS']);
+const SAFE_HTTP_METHOD_SET = new Set(SAFE_HTTP_METHODS);
+
 const MUTATING_HTTP_METHODS = Object.freeze([
   'POST',
   'PUT',
@@ -62,9 +65,32 @@ const MUTATING_HTTP_METHODS = Object.freeze([
   'MERGE',
   'CONNECT',
   'TRACE',
+  'PROPPATCH',
+  'MKCOL',
+  'MOVE',
+  'LOCK',
+  'UNLOCK',
 ]);
 
 const MUTATING_HTTP_METHOD_SET = new Set(MUTATING_HTTP_METHODS);
+
+const METHOD_ONLY_FIELDS = new Set([
+  'method',
+  'methods',
+  'httpmethod',
+  'httpmethods',
+  'allowedmethods',
+]);
+
+const FORBIDDEN_MUTATING_BOOL_KEYS = new Set([
+  'writeenabled',
+  'allowwrite',
+  'allowmutations',
+  'readwrite',
+  'mutating',
+]);
+
+const ENV_VAR_LIST_FIELDS = new Set(['requiredenvvars', 'optionalenvvars']);
 
 const MUTATING_ACTION_TOKENS = new Set([
   'post',
@@ -116,6 +142,11 @@ const MUTATING_ACTION_TOKENS = new Set([
   'readwrite',
   'fullaccess',
   'dml',
+  'proppatch',
+  'mkcol',
+  'move',
+  'lock',
+  'unlock',
 ]);
 
 // Fields representing active/permitted operations or scopes (excludes blockedWriteOperations denylist).
@@ -145,41 +176,77 @@ const ACTIVE_OPERATION_FIELDS = new Set([
 const QUERY_FIELDS = new Set(['sql', 'soql', 'query', 'graphql']);
 
 // Keys whose non-empty string values represent forbidden embedded credentials under INV-16.
+// Checked against camelCase-split lowercase key names to catch compound keys like hubspotToken or db_password.
 const SENSITIVE_CREDENTIAL_KEY_RE =
-  /^(?:api[_-]?key|api[_-]?token|token|access[_-]?token|auth[_-]?token|bearer[_-]?token|refresh[_-]?token|secret|secret[_-]?key|client[_-]?secret|password|passwd|private[_-]?key|credential|credentials|authorization|proxy[_-]?authorization|x[_-]?api[_-]?key|x[_-]?auth[_-]?token|cookie|set[_-]?cookie|session[_-]?token)$/i;
+  /(?:^|[_-])(?:password|passwd|secret(?:[_-]?key)?|token|api[_-]?key|private[_-]?key|credentials?|authorization|cookie|bearer)$/;
 
 const SENSITIVE_HEADER_KEY_RE =
-  /^(?:authorization|proxy-authorization|x-api-key|api-key|x-auth-token|x-access-token|cookie|set-cookie|token|bearer)$/i;
+  /(?:^|[-_])(?:authorization|cookie|token|bearer|secret|password|passwd|api[-_]?key|key)$/;
+
+function normalizeKeyForSensitivityCheck(key) {
+  return String(key == null ? '' : key)
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase();
+}
+
+function isSensitiveCredentialKey(key) {
+  const norm = normalizeKeyForSensitivityCheck(key);
+  if (ENV_VAR_LIST_FIELDS.has(norm.replace(/[_-]/g, ''))) return false;
+  return SENSITIVE_CREDENTIAL_KEY_RE.test(norm);
+}
+
+function isSensitiveHeaderKey(key) {
+  const norm = normalizeKeyForSensitivityCheck(key);
+  return SENSITIVE_HEADER_KEY_RE.test(norm);
+}
 
 const EMBEDDED_AUTH_PATTERNS = [
   { name: 'bearer-or-basic-auth', re: /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/i },
   { name: 'jwt-token', re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/ },
   { name: 'url-credentials', re: /\b[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:[^/\s@]+@/i },
   {
+    name: 'url-query-secret',
+    re: /[?&](?:api[_-]?key|hapikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|token|secret|key|password|passwd)=([^&\s#"']{6,})/i,
+    valueGroup: 1,
+  },
+  {
+    name: 'json-or-kv-secret',
+    re: /(?:["'`])?\b(?:password|passwd|secret|api[_-]?key|secret[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|refresh[_-]?token|bearer[_-]?token|private[_-]?key|db[_-]?password)\b(?:["'`])?\s*[:=]\s*(["'`])([^"'`\s]{8,})\1/i,
+    valueGroup: 2,
+  },
+  {
     name: 'inline-env-secret-assignment',
-    re: /\b[A-Z][A-Z0-9_]*(?:TOKEN|SECRET|KEY|PASSWORD|PASSWD|CREDENTIAL|AUTH)\s*=\s*[^\s"'`]{4,}/,
+    re: /\b[A-Z][A-Z0-9_]*(?:TOKEN|SECRET|KEY|PASSWORD|PASSWD|CREDENTIAL|AUTH)\s*=\s*([^\s"'`]{4,})/,
+    valueGroup: 1,
   },
 ];
 
 // Global patterns for redacting secrets inside untrusted external payloads.
 const PAYLOAD_SECRET_REDACT_PATTERNS = [
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g,
-  /(?:^|[^A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?=$|[^A-Za-z0-9])/g,
-  /(?:^|[^A-Za-z0-9])(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})(?=$|[^A-Za-z0-9])/g,
-  /(?:^|[^A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}(?=$|[^A-Za-z0-9])/g,
-  /(?:^|[^A-Za-z0-9])(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}(?=$|[^A-Za-z0-9])/g,
-  /(?:^|[^A-Za-z0-9])AIza[0-9A-Za-z_-]{35}(?=$|[^A-Za-z0-9])/g,
-  /(?:^|[^A-Za-z0-9])sk-ant-(?:api\d{2}-)?[A-Za-z0-9_-]{16,}(?=$|[^A-Za-z0-9])/g,
-  /(?:^|[^A-Za-z0-9])sk-(?:(?:proj|svcacct|admin)-)?[A-Za-z0-9_-]{20,}(?=$|[^A-Za-z0-9])/g,
-  /(?:^|[^A-Za-z0-9])npm_[A-Za-z0-9]{20,}(?=$|[^A-Za-z0-9])/g,
-  /(?:^|[^A-Za-z0-9])pat-(?:na1|eu1)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=$|[^A-Za-z0-9])/gi,
-  /(?:^|[^A-Za-z0-9])00D[A-Za-z0-9]{12,15}![A-Za-z0-9._]{20,}(?=$|[^A-Za-z0-9])/g,
-  /(?:^|[^A-Za-z0-9])SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}(?=$|[^A-Za-z0-9])/g,
-  /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi,
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
-  /\b[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:[^/\s@]+@/gi,
-  /\b(password|passwd|secret|api[_-]?key|secret[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|db[_-]?password)\b(\s*[:=]\s*)(["'`])([^"'`\s]{8,})\3/gi,
+  { kind: 'token', re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g },
+  { kind: 'token', re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g },
+  { kind: 'token', re: /(?:^|[^A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?=$|[^A-Za-z0-9])/g },
+  { kind: 'token', re: /(?:^|[^A-Za-z0-9])(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})(?=$|[^A-Za-z0-9])/g },
+  { kind: 'token', re: /(?:^|[^A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}(?=$|[^A-Za-z0-9])/g },
+  { kind: 'token', re: /(?:^|[^A-Za-z0-9])(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}(?=$|[^A-Za-z0-9])/g },
+  { kind: 'token', re: /(?:^|[^A-Za-z0-9])AIza[0-9A-Za-z_-]{35}(?=$|[^A-Za-z0-9])/g },
+  { kind: 'token', re: /(?:^|[^A-Za-z0-9])sk-ant-(?:api\d{2}-)?[A-Za-z0-9_-]{16,}(?=$|[^A-Za-z0-9])/g },
+  { kind: 'token', re: /(?:^|[^A-Za-z0-9])sk-(?:(?:proj|svcacct|admin)-)?[A-Za-z0-9_-]{20,}(?=$|[^A-Za-z0-9])/g },
+  { kind: 'token', re: /(?:^|[^A-Za-z0-9])npm_[A-Za-z0-9]{20,}(?=$|[^A-Za-z0-9])/g },
+  { kind: 'token', re: /(?:^|[^A-Za-z0-9])pat-(?:na1|eu1)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=$|[^A-Za-z0-9])/gi },
+  { kind: 'token', re: /(?:^|[^A-Za-z0-9])00D[A-Za-z0-9]{12,15}![A-Za-z0-9._]{20,}(?=$|[^A-Za-z0-9])/g },
+  { kind: 'token', re: /(?:^|[^A-Za-z0-9])SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}(?=$|[^A-Za-z0-9])/g },
+  { kind: 'token', re: /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi },
+  { kind: 'token', re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g },
+  { kind: 'token', re: /\b[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:[^/\s@]+@/gi },
+  {
+    kind: 'url-query',
+    re: /([?&](?:api[_-]?key|hapikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|token|secret|key|password|passwd)=)([^&\s#"']{6,})/gi,
+  },
+  {
+    kind: 'kv',
+    re: /((?:["'`])?\b(?:password|passwd|secret|api[_-]?key|secret[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|refresh[_-]?token|bearer[_-]?token|private[_-]?key|db[_-]?password)\b(?:["'`])?)(\s*[:=]\s*)(["'`])([^"'`\s]{8,})\3/gi,
+  },
 ];
 
 const PLACEHOLDER_VALUE_RE =
@@ -204,8 +271,30 @@ const UNTRUSTED_BOUNDARY_TAG_RE =
 const WIRE_TAG_RE =
   /[\[\uFF3B]\s*(?:CREW|DEALMAKER)-[A-Z0-9_-]+(?:[^\]\uFF3D\n]*[\]\uFF3D]?)?/gi;
 
-const MUTATING_QUERY_RE =
-  /\b(?:INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM|UPSERT\b|MERGE\s+INTO|DROP\s+(?:TABLE|DATABASE|VIEW|INDEX|SCHEMA)|ALTER\s+(?:TABLE|DATABASE|SCHEMA)|CREATE\s+(?:TABLE|DATABASE|VIEW|FUNCTION|PROCEDURE|TRIGGER)|TRUNCATE\s+TABLE|EXEC(?:UTE)?\b|MUTATION\s*[\({]|INSTALL\s+[A-Za-z0-9_'"-]+|LOAD\s+[A-Za-z0-9_'"-]+)\b/i;
+const MUTATING_SQL_RE =
+  /\b(?:INSERT|UPDATE|DELETE|UPSERT|MERGE|DROP|ALTER|CREATE|TRUNCATE|COPY|ATTACH|DETACH|CALL|GRANT|REVOKE|EXEC|EXECUTE|INSTALL|LOAD|PRAGMA|SET)\b|\bREPLACE\s+INTO\b/i;
+
+const MUTATING_GRAPHQL_RE =
+  /(?:^|[\s;{}])mutation(?:\s+[A-Za-z_][A-Za-z0-9_]*)?(?:\s*\([^)]*\))?(?:\s*@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?)*\s*\{/i;
+
+function stripQueryComments(raw) {
+  return String(raw == null ? '' : raw)
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/--[^\n]*/g, ' ')
+    .replace(/#[^\n]*/g, ' ');
+}
+
+function detectMutatingQuery(rawQuery) {
+  const s = String(rawQuery == null ? '' : rawQuery);
+  if (!s.trim()) return false;
+  for (const view of buildInspectionViews(s)) {
+    const cleaned = stripQueryComments(view.text);
+    if (MUTATING_SQL_RE.test(cleaned) || MUTATING_GRAPHQL_RE.test(cleaned)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 const LOCAL_PATH_SCRUB_RE =
   /(?:^|[\s"'(=:,\[])(?:\/+(?:Users|home|private|var\/folders|root|Volumes|etc|tmp)\/[A-Za-z0-9._/@-]+|~\/[A-Za-z0-9._/@-]+)|\b[A-Za-z]:(?:\\|\/)(?:Users|Windows|Program Files|Temp|Documents)[^\s"'<>)]*/gi;
@@ -222,9 +311,15 @@ function sanitizeErrorMessage(msg, maxLen = 280) {
   return out || 'Connector validation error';
 }
 
-function resolveEnclaveState(opts = {}, config = null) {
+function resolveEnclaveState(opts = {}, config = null, env = null) {
+  const envObj = env && typeof env === 'object' ? env : (opts && opts.env && typeof opts.env === 'object' ? opts.env : null);
   const rawEnclave = opts && opts.enclave !== undefined ? opts.enclave : undefined;
-  const rawCompartment = opts && opts.compartment !== undefined ? opts.compartment : undefined;
+  const rawCompartment =
+    opts && opts.compartment !== undefined
+      ? opts.compartment
+      : envObj && typeof envObj.CREW_COMPARTMENT === 'string' && envObj.CREW_COMPARTMENT.trim()
+        ? envObj.CREW_COMPARTMENT
+        : undefined;
   let compartment = 'commercial';
   let invalidCompartment = null;
 
@@ -250,9 +345,16 @@ function resolveEnclaveState(opts = {}, config = null) {
       rawEnclave.trim().toLowerCase() !== 'false' &&
       rawEnclave.trim() !== '0');
 
+  const enclaveFromEnv = Boolean(
+    rawEnclave !== false &&
+      envObj &&
+      String(envObj.CREW_ENCLAVE || '').trim() === '1'
+  );
+
   const enclaveFromConfig = Boolean(config && isPlainObject(config) && config.enclave === true);
   const enclaveMode = Boolean(
     enclaveFromOpt ||
+      enclaveFromEnv ||
       enclaveFromConfig ||
       REGULATED_COMPARTMENTS.includes(compartment) ||
       invalidCompartment !== null
@@ -335,7 +437,11 @@ function detectSecretInString(val) {
   const views = buildInspectionViews(str);
   for (const view of views) {
     for (const rule of EMBEDDED_AUTH_PATTERNS) {
-      if (rule.re.test(view.text)) {
+      const m = rule.re.exec(view.text);
+      if (m) {
+        if (rule.valueGroup && PLACEHOLDER_VALUE_RE.test(m[rule.valueGroup] || '')) {
+          continue;
+        }
         const suffix = view.kind === 'raw' ? '' : ` [${view.kind}]`;
         return `${rule.name}${suffix}`;
       }
@@ -455,54 +561,49 @@ function validateConnectorConfig(config, opts = {}) {
     }
   }
 
-  if (config.readOnly === false || (config.readOnly !== undefined && config.readOnly !== true)) {
+  if (config.readOnly !== true) {
     addViolation(
       'MUTATING_CONFIG_REJECTED',
       'readOnly',
-      'Connector must strictly enforce readOnly: true'
+      'Connector must explicitly enforce readOnly: true'
     );
-  } else if (isTemplate && config.readOnly !== true) {
+  }
+
+  if (isTemplate && config.mcpContract === undefined) {
     addViolation(
-      'MUTATING_CONFIG_REJECTED',
-      'readOnly',
-      'Connector template must explicitly declare readOnly: true'
+      'INVALID_MCP_CONTRACT',
+      'mcpContract',
+      'Connector template must declare mcpContract with env-ref-only auth and locks enabled'
     );
-  }
-
-  for (const badBoolKey of ['writeEnabled', 'allowWrite', 'allowMutations', 'readWrite', 'mutating']) {
-    if (config[badBoolKey] === true) {
+  } else if (config.mcpContract !== undefined) {
+    if (!isPlainObject(config.mcpContract)) {
       addViolation(
-        'MUTATING_CONFIG_REJECTED',
-        badBoolKey,
-        `Mutating connector flag "${badBoolKey}: true" is forbidden; connectors are strictly read-only`
+        'INVALID_MCP_CONTRACT',
+        'mcpContract',
+        'mcpContract must be a plain JSON object'
       );
-    }
-  }
-
-  if (isPlainObject(config.mcpContract)) {
-    if (config.mcpContract.writeToolsDisabled === false) {
-      addViolation(
-        'MUTATING_CONFIG_REJECTED',
-        'mcpContract.writeToolsDisabled',
-        'mcpContract.writeToolsDisabled must remain true'
-      );
-    }
-    if (config.mcpContract.externalMessageConfirmRequired === false) {
-      addViolation(
-        'EXTERNAL_MESSAGE_LOCK_VIOLATION',
-        'mcpContract.externalMessageConfirmRequired',
-        'mcpContract.externalMessageConfirmRequired must remain true to preserve ExternalMessage lock'
-      );
-    }
-    if (
-      config.mcpContract.authMode !== undefined &&
-      config.mcpContract.authMode !== 'env-ref-only'
-    ) {
-      addViolation(
-        'INV16_AUTH_MODE_VIOLATION',
-        'mcpContract.authMode',
-        'mcpContract.authMode must be "env-ref-only" (INV-16)'
-      );
+    } else {
+      if (config.mcpContract.writeToolsDisabled !== true) {
+        addViolation(
+          'MUTATING_CONFIG_REJECTED',
+          'mcpContract.writeToolsDisabled',
+          'mcpContract.writeToolsDisabled must be boolean true'
+        );
+      }
+      if (config.mcpContract.externalMessageConfirmRequired !== true) {
+        addViolation(
+          'EXTERNAL_MESSAGE_LOCK_VIOLATION',
+          'mcpContract.externalMessageConfirmRequired',
+          'mcpContract.externalMessageConfirmRequired must be boolean true to preserve ExternalMessage lock'
+        );
+      }
+      if (config.mcpContract.authMode !== 'env-ref-only') {
+        addViolation(
+          'INV16_AUTH_MODE_VIOLATION',
+          'mcpContract.authMode',
+          'mcpContract.authMode must be "env-ref-only" (INV-16)'
+        );
+      }
     }
   }
 
@@ -646,8 +747,31 @@ function validateConnectorConfig(config, opts = {}) {
     );
   };
 
-  const inspectActiveOperations = (val, fieldPath) => {
+  const inspectActiveOperations = (val, fieldPath, isMethodField = false, opDepth = 0) => {
+    if (opDepth > 16) {
+      addViolation(
+        'CONFIG_MAX_DEPTH_EXCEEDED',
+        fieldPath,
+        `Operation definition nesting depth exceeds maximum allowed depth (16) at "${fieldPath}"`
+      );
+      return;
+    }
     if (typeof val === 'string') {
+      if (isMethodField) {
+        const views = buildInspectionViews(val);
+        for (const view of views) {
+          const upper = view.text.trim().toUpperCase();
+          if (!upper || !SAFE_HTTP_METHOD_SET.has(upper)) {
+            addViolation(
+              'MUTATING_OPERATION_REJECTED',
+              fieldPath,
+              `Non-read-only HTTP method rejected at "${fieldPath}" (allowed: ${SAFE_HTTP_METHODS.join(', ')})`
+            );
+            return;
+          }
+        }
+        return;
+      }
       const hit = detectMutatingOperation(val);
       if (hit) {
         addViolation(
@@ -660,21 +784,64 @@ function validateConnectorConfig(config, opts = {}) {
     }
     if (Array.isArray(val)) {
       for (let i = 0; i < val.length; i += 1) {
-        inspectActiveOperations(val[i], `${fieldPath}[${i}]`);
+        inspectActiveOperations(val[i], `${fieldPath}[${i}]`, isMethodField, opDepth + 1);
       }
       return;
     }
     if (isPlainObject(val)) {
-      for (const k of ['name', 'method', 'operation', 'scope', 'action', 'tool']) {
-        if (typeof val[k] === 'string') {
-          inspectActiveOperations(val[k], `${fieldPath}.${k}`);
+      for (const k of Object.keys(val)) {
+        const subVal = val[k];
+        const lowerSub = k.toLowerCase();
+        const subPath = `${fieldPath}.${k}`;
+        // Map-style enabled operation keys (e.g. { send_email: true })
+        if (subVal === true) {
+          const keyHit = detectMutatingOperation(k);
+          if (keyHit) {
+            addViolation(
+              'MUTATING_OPERATION_REJECTED',
+              subPath,
+              `Mutating operation flag rejected at "${subPath}" (matched "${keyHit}")`
+            );
+          }
+        }
+        if (
+          typeof subVal === 'string' &&
+          [
+            'id',
+            'name',
+            'type',
+            'method',
+            'verb',
+            'operation',
+            'op',
+            'scope',
+            'action',
+            'tool',
+            'command',
+            'permission',
+            'capability',
+          ].includes(lowerSub)
+        ) {
+          inspectActiveOperations(subVal, subPath, METHOD_ONLY_FIELDS.has(lowerSub) || lowerSub === 'verb', opDepth + 1);
+        } else if (Array.isArray(subVal) || isPlainObject(subVal)) {
+          if (ACTIVE_OPERATION_FIELDS.has(lowerSub) || lowerSub === 'items' || lowerSub === 'list') {
+            inspectActiveOperations(subVal, subPath, METHOD_ONLY_FIELDS.has(lowerSub), opDepth + 1);
+          }
         }
       }
     }
   };
 
   const walk = (node, fieldPath, depth, parentKind) => {
-    if (depth > 16 || node === null || node === undefined) return;
+    if (node === null || node === undefined) return;
+    if (depth > 16) {
+      addViolation(
+        'CONFIG_MAX_DEPTH_EXCEEDED',
+        fieldPath || '$',
+        `Connector config nesting depth exceeds maximum allowed depth (16) at "${fieldPath || '$'}"`
+      );
+      return;
+    }
 
     if (typeof node === 'string') {
       const secretHit = detectSecretInString(node);
@@ -700,6 +867,38 @@ function validateConnectorConfig(config, opts = {}) {
       const val = node[key];
       const lowerKey = key.toLowerCase();
 
+      // Reject mutating boolean flags anywhere in the config tree
+      if (FORBIDDEN_MUTATING_BOOL_KEYS.has(lowerKey) && val === true) {
+        addViolation(
+          'MUTATING_CONFIG_REJECTED',
+          childPath,
+          `Mutating connector flag "${childPath}: true" is forbidden; connectors are strictly read-only`
+        );
+      } else if (depth > 0 && lowerKey === 'readonly' && val !== true) {
+        addViolation(
+          'MUTATING_CONFIG_REJECTED',
+          childPath,
+          `Nested "${childPath}" must strictly remain boolean true`
+        );
+      } else if (depth > 0 && fieldPath !== 'mcpContract' && lowerKey === 'writetoolsdisabled' && val !== true) {
+        addViolation(
+          'MUTATING_CONFIG_REJECTED',
+          childPath,
+          `"${childPath}" must strictly remain boolean true`
+        );
+      } else if (
+        depth > 0 &&
+        fieldPath !== 'mcpContract' &&
+        lowerKey === 'externalmessageconfirmrequired' &&
+        val !== true
+      ) {
+        addViolation(
+          'EXTERNAL_MESSAGE_LOCK_VIOLATION',
+          childPath,
+          `"${childPath}" must strictly remain boolean true to preserve ExternalMessage lock`
+        );
+      }
+
       // Reject inline env maps with literal values (INV-16)
       if (parentKind === 'env-map') {
         if (typeof val === 'string' && val.trim().length > 0) {
@@ -709,7 +908,7 @@ function validateConnectorConfig(config, opts = {}) {
       }
 
       // Reject sensitive HTTP headers with literal values (INV-16)
-      if (parentKind === 'headers-map' && SENSITIVE_HEADER_KEY_RE.test(key)) {
+      if (parentKind === 'headers-map' && isSensitiveHeaderKey(key)) {
         if (typeof val === 'string' && val.trim().length > 0) {
           recordSecretViolation(childPath, 'sensitive-header-literal');
           continue;
@@ -717,7 +916,7 @@ function validateConnectorConfig(config, opts = {}) {
       }
 
       // Reject literal values under credential-named keys (INV-16)
-      if (SENSITIVE_CREDENTIAL_KEY_RE.test(key)) {
+      if (isSensitiveCredentialKey(key)) {
         if (typeof val === 'string' && val.trim().length > 0) {
           recordSecretViolation(childPath, `credential-field:${key}`);
           continue;
@@ -730,20 +929,17 @@ function validateConnectorConfig(config, opts = {}) {
 
       // Check active operation / method / scope fields (skip blockedWriteOperations denylist)
       if (lowerKey !== 'blockedwriteoperations' && ACTIVE_OPERATION_FIELDS.has(lowerKey)) {
-        inspectActiveOperations(val, childPath);
+        inspectActiveOperations(val, childPath, METHOD_ONLY_FIELDS.has(lowerKey));
       }
 
       // Check SQL / SOQL / GraphQL query strings for mutations
       if (QUERY_FIELDS.has(lowerKey) && typeof val === 'string') {
-        for (const view of buildInspectionViews(val)) {
-          if (MUTATING_QUERY_RE.test(view.text)) {
-            addViolation(
-              'MUTATING_OPERATION_REJECTED',
-              childPath,
-              `Mutating query statement rejected at "${childPath}"`
-            );
-            break;
-          }
+        if (detectMutatingQuery(val)) {
+          addViolation(
+            'MUTATING_OPERATION_REJECTED',
+            childPath,
+            `Mutating query statement rejected at "${childPath}"`
+          );
         }
       }
 
@@ -866,6 +1062,46 @@ function loadConnectorTemplates(opts = {}) {
       message: 'schemaVersion must be a positive integer',
     });
   }
+  if (parsed.defaultReadOnly !== undefined && parsed.defaultReadOnly !== true) {
+    violations.push({
+      code: 'MUTATING_CONFIG_REJECTED',
+      field: 'defaultReadOnly',
+      message: 'Templates catalog defaultReadOnly must strictly be true',
+    });
+  }
+  if (parsed.enclavePolicy !== undefined && parsed.enclavePolicy !== 'block-external') {
+    violations.push({
+      code: 'ENCLAVE_POLICY_VIOLATION',
+      field: 'enclavePolicy',
+      message: 'Templates catalog enclavePolicy must strictly be "block-external"',
+    });
+  }
+  if (parsed.externalMessageLock !== undefined && parsed.externalMessageLock !== EXTERNAL_MESSAGE_LOCK) {
+    violations.push({
+      code: 'EXTERNAL_MESSAGE_LOCK_VIOLATION',
+      field: 'externalMessageLock',
+      message: `Templates catalog externalMessageLock must strictly be "${EXTERNAL_MESSAGE_LOCK}"`,
+    });
+  }
+  if (
+    parsed.defaultMaxResponseBytes !== undefined &&
+    (!Number.isInteger(parsed.defaultMaxResponseBytes) ||
+      parsed.defaultMaxResponseBytes < 1 ||
+      parsed.defaultMaxResponseBytes > MAX_RESPONSE_BYTES)
+  ) {
+    violations.push({
+      code: 'INVALID_MAX_RESPONSE_BYTES',
+      field: 'defaultMaxResponseBytes',
+      message: `Templates catalog defaultMaxResponseBytes must be an integer between 1 and ${MAX_RESPONSE_BYTES}`,
+    });
+  }
+  if (parsed.defaultFenceTag !== undefined && parsed.defaultFenceTag !== REQUIRED_FENCE_TAG) {
+    violations.push({
+      code: 'INVALID_FENCE_TAG',
+      field: 'defaultFenceTag',
+      message: `Templates catalog defaultFenceTag must strictly be "${REQUIRED_FENCE_TAG}"`,
+    });
+  }
   if (!Array.isArray(parsed.connectors) || parsed.connectors.length === 0) {
     violations.push({
       code: 'MISSING_CONNECTORS_ARRAY',
@@ -940,7 +1176,7 @@ function loadConnectorTemplates(opts = {}) {
  */
 function checkConnectorReadiness(env = process.env, opts = {}) {
   const envObj = env && typeof env === 'object' ? env : {};
-  const enclaveState = resolveEnclaveState(opts, null);
+  const enclaveState = resolveEnclaveState(opts, null, envObj);
 
   if (enclaveState.invalidCompartment !== null) {
     return {
@@ -1117,44 +1353,53 @@ function redactPayloadSecrets(text) {
   let out = text;
   let redactions = 0;
 
-  for (const re of PAYLOAD_SECRET_REDACT_PATTERNS) {
+  for (const rule of PAYLOAD_SECRET_REDACT_PATTERNS) {
+    const { kind, re } = rule;
     re.lastIndex = 0;
-    out = out.replace(re, (match, g1, g2, g3, g4) => {
-      // Generic key=value assignment pattern (4 capture groups)
-      if (g1 && g2 && g3 && g4) {
+    if (kind === 'kv') {
+      out = out.replace(re, (match, g1, g2, g3, g4) => {
         if (PLACEHOLDER_VALUE_RE.test(g4)) return match;
         redactions += 1;
         return `${g1}${g2}${g3}[REDACTED_SECRET]${g3}`;
-      }
-      redactions += 1;
-      // Preserve leading delimiter char when matched by (^|[^A-Za-z0-9])
-      if (
-        match.length > 0 &&
-        !/^[A-Za-z0-9\-]/.test(match[0]) &&
-        !match.startsWith('-----BEGIN')
-      ) {
-        return `${match[0]}[REDACTED_SECRET]`;
-      }
-      return '[REDACTED_SECRET]';
-    });
+      });
+    } else if (kind === 'url-query') {
+      out = out.replace(re, (match, g1, g2) => {
+        if (PLACEHOLDER_VALUE_RE.test(g2)) return match;
+        redactions += 1;
+        return `${g1}[REDACTED_SECRET]`;
+      });
+    } else {
+      out = out.replace(re, (match) => {
+        redactions += 1;
+        // Preserve leading delimiter char when matched by (^|[^A-Za-z0-9])
+        if (
+          match.length > 0 &&
+          !/^[A-Za-z0-9\-]/.test(match[0]) &&
+          !match.startsWith('-----BEGIN')
+        ) {
+          return `${match[0]}[REDACTED_SECRET]`;
+        }
+        return '[REDACTED_SECRET]';
+      });
+    }
     re.lastIndex = 0;
   }
 
-  // Multi-view defense-in-depth: if hooks/guard.js findSecret still detects an obfuscated
-  // secret (e.g. Base64, URL-encoded, or JSON-escaped), redact matching tokens/lines.
-  if (findSecret(out)) {
+  // Multi-view defense-in-depth: use full detectSecretInString (hooks/guard.js findSecret
+  // plus EMBEDDED_AUTH_PATTERNS across Base64, URL-encoded, and JSON-escaped views).
+  if (detectSecretInString(out)) {
     const lines = out.split('\n');
     for (let i = 0; i < lines.length; i += 1) {
-      if (!findSecret(lines[i])) continue;
+      if (!detectSecretInString(lines[i])) continue;
       // Try token-level redaction first to preserve surrounding non-secret context.
       const replacedLine = lines[i].replace(/\S{12,}/g, (tok) => {
-        if (findSecret(tok)) {
+        if (detectSecretInString(tok)) {
           redactions += 1;
           return '[REDACTED_SECRET]';
         }
         return tok;
       });
-      if (!findSecret(replacedLine)) {
+      if (!detectSecretInString(replacedLine)) {
         lines[i] = replacedLine;
       } else {
         redactions += 1;
@@ -1165,7 +1410,7 @@ function redactPayloadSecrets(text) {
   }
 
   // Final hard backstop (e.g. multi-line base64-encoded secret split across lines)
-  if (findSecret(out)) {
+  if (detectSecretInString(out)) {
     redactions += 1;
     out = '[REDACTED_SECRET]';
   }
@@ -1183,16 +1428,29 @@ function redactPayloadSecrets(text) {
  * @param {{ maxBytes?: number }} [opts]
  */
 function fenceUntrustedConnectorPayload(sourceId, rawText, opts = {}) {
-  const cleanSourceId = sanitizeSourceId(sourceId);
-  const sourceAttr = `dealmaker:${cleanSourceId}`;
-  const openTag = `<${REQUIRED_FENCE_TAG} source="${sourceAttr}">`;
-  const closeTag = `</${REQUIRED_FENCE_TAG}>`;
-
   const requestedMax =
     opts && Number.isFinite(Number(opts.maxBytes)) && Number(opts.maxBytes) > 0
       ? Math.floor(Number(opts.maxBytes))
       : MAX_RESPONSE_BYTES;
-  const maxBytes = Math.min(MAX_RESPONSE_BYTES, Math.max(128, requestedMax));
+  let maxBytes = Math.min(MAX_RESPONSE_BYTES, Math.max(128, requestedMax));
+
+  let cleanSourceId = sanitizeSourceId(sourceId);
+  const emptyWrapperOverhead = Buffer.byteLength(
+    `<${REQUIRED_FENCE_TAG} source="dealmaker:"></${REQUIRED_FENCE_TAG}>`,
+    'utf8'
+  );
+  const maxSourceIdBytes = Math.max(1, maxBytes - emptyWrapperOverhead);
+  if (Buffer.byteLength(cleanSourceId, 'utf8') > maxSourceIdBytes) {
+    cleanSourceId = truncateUtf8Safe(cleanSourceId, maxSourceIdBytes).replace(/[-._]+$/g, '') || 'x';
+  }
+
+  const sourceAttr = `dealmaker:${cleanSourceId}`;
+  const openTag = `<${REQUIRED_FENCE_TAG} source="${sourceAttr}">`;
+  const closeTag = `</${REQUIRED_FENCE_TAG}>`;
+  maxBytes = Math.min(
+    MAX_RESPONSE_BYTES,
+    Math.max(maxBytes, Buffer.byteLength(`${openTag}${closeTag}`, 'utf8'))
+  );
 
   let inputStr;
   if (rawText === null || rawText === undefined) {
@@ -1234,80 +1492,49 @@ function fenceUntrustedConnectorPayload(sourceId, rawText, opts = {}) {
   body = secretPass.text;
   const secretsRedacted = secretPass.redactions;
 
-  // 5. Neutralize nested untrusted boundary tags (fixed-point loop prevents re-assembly)
+  // 5 & 6. Neutralize nested untrusted boundary tags & smuggled [CREW-*]/[DEALMAKER-*] wire tags
+  // across both raw and full-string NFKC-normalized forms (prevents multi-line fullwidth bypasses
+  // and cross-tag re-assembly).
   let untrustedTagsNeutralized = 0;
-  for (let pass = 0; pass < 8; pass += 1) {
-    UNTRUSTED_BOUNDARY_TAG_RE.lastIndex = 0;
-    let passHits = 0;
-    body = body.replace(UNTRUSTED_BOUNDARY_TAG_RE, () => {
-      passHits += 1;
-      return '[NEUTRALIZED_TAG]';
-    });
-    untrustedTagsNeutralized += passHits;
-    if (passHits === 0) break;
-  }
-
-  // Defense-in-depth for NFKC-confusable / fullwidth disguised untrusted boundary tags
-  UNTRUSTED_BOUNDARY_TAG_RE.lastIndex = 0;
-  if (UNTRUSTED_BOUNDARY_TAG_RE.test(normalizeUnicode(body))) {
-    const lines = body.split('\n');
-    for (let i = 0; i < lines.length; i += 1) {
-      UNTRUSTED_BOUNDARY_TAG_RE.lastIndex = 0;
-      let normLine = normalizeUnicode(lines[i]);
-      if (UNTRUSTED_BOUNDARY_TAG_RE.test(normLine)) {
-        for (let pass = 0; pass < 8; pass += 1) {
-          UNTRUSTED_BOUNDARY_TAG_RE.lastIndex = 0;
-          let hits = 0;
-          normLine = normLine.replace(UNTRUSTED_BOUNDARY_TAG_RE, () => {
-            hits += 1;
-            return '[NEUTRALIZED_TAG]';
-          });
-          untrustedTagsNeutralized += hits;
-          if (hits === 0) break;
-        }
-        lines[i] = normLine;
-      }
-    }
-    body = lines.join('\n');
-  }
-  UNTRUSTED_BOUNDARY_TAG_RE.lastIndex = 0;
-
-  // 6. Neutralize smuggled [CREW-*] and [DEALMAKER-*] wire tags (fixed-point loop)
   let wireTagsNeutralized = 0;
-  for (let pass = 0; pass < 8; pass += 1) {
-    WIRE_TAG_RE.lastIndex = 0;
-    let passHits = 0;
-    body = body.replace(WIRE_TAG_RE, () => {
-      passHits += 1;
-      return '(NEUTRALIZED_WIRE_TAG)';
-    });
-    wireTagsNeutralized += passHits;
-    if (passHits === 0) break;
-  }
 
-  // Defense-in-depth for NFKC-confusable / fullwidth disguised wire tags
-  WIRE_TAG_RE.lastIndex = 0;
-  if (WIRE_TAG_RE.test(normalizeUnicode(body))) {
-    const lines = body.split('\n');
-    for (let i = 0; i < lines.length; i += 1) {
+  const neutralizeLoop = () => {
+    for (let pass = 0; pass < 8; pass += 1) {
+      let passTotal = 0;
+
+      UNTRUSTED_BOUNDARY_TAG_RE.lastIndex = 0;
+      body = body.replace(UNTRUSTED_BOUNDARY_TAG_RE, () => {
+        passTotal += 1;
+        untrustedTagsNeutralized += 1;
+        return '[NEUTRALIZED_TAG]';
+      });
+      UNTRUSTED_BOUNDARY_TAG_RE.lastIndex = 0;
+
       WIRE_TAG_RE.lastIndex = 0;
-      let normLine = normalizeUnicode(lines[i]);
-      if (WIRE_TAG_RE.test(normLine)) {
-        for (let pass = 0; pass < 8; pass += 1) {
-          WIRE_TAG_RE.lastIndex = 0;
-          let hits = 0;
-          normLine = normLine.replace(WIRE_TAG_RE, () => {
-            hits += 1;
-            return '(NEUTRALIZED_WIRE_TAG)';
-          });
-          wireTagsNeutralized += hits;
-          if (hits === 0) break;
-        }
-        lines[i] = normLine;
-      }
+      body = body.replace(WIRE_TAG_RE, () => {
+        passTotal += 1;
+        wireTagsNeutralized += 1;
+        return '(NEUTRALIZED_WIRE_TAG)';
+      });
+      WIRE_TAG_RE.lastIndex = 0;
+
+      if (passTotal === 0) break;
     }
-    body = lines.join('\n');
+  };
+
+  neutralizeLoop();
+
+  // Defense-in-depth for multi-line / fullwidth / NFKC-confusable disguised tags
+  UNTRUSTED_BOUNDARY_TAG_RE.lastIndex = 0;
+  WIRE_TAG_RE.lastIndex = 0;
+  const normCheck = normalizeUnicode(body);
+  if (UNTRUSTED_BOUNDARY_TAG_RE.test(normCheck) || WIRE_TAG_RE.test(normCheck)) {
+    UNTRUSTED_BOUNDARY_TAG_RE.lastIndex = 0;
+    WIRE_TAG_RE.lastIndex = 0;
+    body = normCheck;
+    neutralizeLoop();
   }
+  UNTRUSTED_BOUNDARY_TAG_RE.lastIndex = 0;
   WIRE_TAG_RE.lastIndex = 0;
 
   // 7. Enforce hard UTF-8 byte cap including wrapper tags (<= maxBytes <= 8192)

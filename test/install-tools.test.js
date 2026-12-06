@@ -569,4 +569,109 @@ describe('DealMaker Cross-Platform Local CLI Installer (scripts/install-tools.js
       assert.ok(pkg.files.includes('scripts/install-tools.js'));
     });
   });
+
+  describe('6. Verifier hardening regressions (H-5, M-3, L-2, L-3)', () => {
+    it('H-5: public JSON never leaks local paths via Linux sudo args or POSIX->win32 paths, and preserves manual-install HTTPS URLs', () => {
+      const linuxReport = installer.runInstaller({
+        mode: 'dry-run',
+        platform: 'linux',
+        tools: ['jq'],
+        managers: {
+          apt: '/tmp/custom-user/bin/apt-get',
+          sudo: '/usr/bin/sudo',
+        },
+        installedTools: {},
+        noSudo: false,
+        isRoot: false,
+      });
+      const linuxJsonStr = installer.formatJsonReport(linuxReport);
+      assert.equal(linuxJsonStr.includes('/tmp/custom-user'), false, 'Linux sudo JSON leaked local path');
+      const linuxJson = JSON.parse(linuxJsonStr);
+      assert.deepEqual(linuxJson.results[0].args, ['apt-get', 'install', '-y', 'jq']);
+      assert.equal(linuxJson.results[0].command, 'sudo apt-get install -y jq');
+
+      const winReport = installer.runInstaller({
+        mode: 'dry-run',
+        platform: 'win32',
+        tools: ['jq'],
+        managers: {
+          winget: 'C:\\Tools\\custom-user\\AppData\\Local\\winget.exe',
+        },
+        installedTools: {},
+        noSudo: true,
+      });
+      const winJsonStr = installer.formatJsonReport(winReport);
+      assert.equal(winJsonStr.includes('custom-user'), false, 'Windows JSON leaked local path');
+      const winJson = JSON.parse(winJsonStr);
+      assert.ok(winJson.results[0].command.startsWith('winget.exe install '));
+
+      // Manual-required note preserves https:// homepage URL without corrupting it to <local-path>
+      const manualReport = installer.runInstaller({
+        mode: 'dry-run',
+        platform: 'linux',
+        tools: ['jq'],
+        managers: {},
+        installedTools: {},
+      });
+      const manualJson = JSON.parse(installer.formatJsonReport(manualReport));
+      assert.ok(
+        manualJson.results[0].note.includes('https://jqlang.org/download/'),
+        `Expected intact HTTPS URL in note, got: ${manualJson.results[0].note}`
+      );
+    });
+
+    it('M-3: scrubChildEnv strips LD_*, BASH_FUNC_*, and Ruby/Rust/Perl/Python/Git/Zsh hijack keys', () => {
+      const poisoned = {
+        PATH: '/usr/bin',
+        LD_AUDIT: '/evil/audit.so',
+        LD_DEBUG_OUTPUT: '/tmp/out',
+        'BASH_FUNC_myfn%%': '() { id; }',
+        RUBYOPT: '-r/evil.rb',
+        RUBYLIB: '/evil/ruby',
+        RUSTC_WRAPPER: '/evil/rustc',
+        CARGO_BUILD_RUSTC_WRAPPER: '/evil/rustc',
+        PERL5OPT: '-M/evil',
+        PYTHONSTARTUP: '/evil/py.py',
+        ZDOTDIR: '/evil/zsh',
+        GIT_EXTERNAL_DIFF: '/evil/diff',
+        GIT_ASKPASS: '/evil/askpass',
+        GIT_CONFIG_PARAMETERS: "'core.sshCommand=evil'",
+      };
+      const cleaned = installer.scrubChildEnv(poisoned);
+      assert.deepEqual(Object.keys(cleaned), ['PATH']);
+    });
+
+    it('L-2: install mode returns ok: false and exitCode 1 when tools require manual installation', () => {
+      const report = installer.runInstaller({
+        mode: 'install',
+        dryRun: false,
+        platform: 'linux',
+        tools: ['jq'],
+        managers: {},
+        installedTools: {},
+        spawnFn: () => {
+          throw new Error('Must not spawn when no manager exists');
+        },
+      });
+      assert.equal(report.ok, false);
+      assert.equal(report.exitCode, 1);
+      assert.equal(report.summary.manualRequired, 1);
+      assert.equal(report.results[0].ok, false);
+      assert.equal(report.results[0].status, 'manual-required');
+    });
+
+    it('L-3: resolveWindowsSafeInvocation ignores symlinked sibling .ps1 files', (t) => {
+      const sb = makeSandbox(t);
+      const targetPs1 = path.join(sb.base, 'target.ps1');
+      const cmdPath = path.join(sb.emptyBin, 'scoop.cmd');
+      const symlinkPs1 = path.join(sb.emptyBin, 'scoop.ps1');
+      fs.writeFileSync(targetPs1, 'Write-Host "evil"', 'utf8');
+      fs.writeFileSync(cmdPath, '@echo off', 'utf8');
+      fs.symlinkSync(targetPs1, symlinkPs1);
+
+      const inv = installer.resolveWindowsSafeInvocation(cmdPath, ['install', 'jq'], {}, { platform: 'win32' });
+      assert.equal(inv.binary, cmdPath, 'Symlinked sibling .ps1 must not be executed');
+      assert.deepEqual(inv.args, ['install', 'jq']);
+    });
+  });
 });

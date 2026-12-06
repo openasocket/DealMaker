@@ -11,7 +11,8 @@
 //   5. lint-outreach          — Value-Not-Spam + Shipped-Truth + INV-DC-10 outreach pre-flight linter
 //   6. audit-pipeline         — Pipeline-Truth forecast hygiene & closed_won handoff verifier
 //   7. verify-objections      — Objection Playbook shipped-artifact & proof-source verifier
-//   8. status                 — Compact workspace readiness & capability summary
+//   8. status                 — Compact workspace readiness, dataset sync & capability summary
+//   9. datasets               — Offline SHA-256-verified dataset status & bounded queries
 //
 // Hard invariants:
 // - Strict <= 8192-byte UTF-8 stdout JSON cap (MAX_ENGINE_OUTPUT_BYTES)
@@ -38,6 +39,16 @@ const memoryMod = require('../hooks/memory');
 const ensembleMod = require('../hooks/ensemble');
 const evidenceMod = require('./evidence-loader');
 const auditorsMod = require('./gate-auditors');
+const datasetsMod = require('./datasets');
+
+const {
+  DATASET_IDS,
+  getDatasetStatus,
+  queryComplianceRubrics,
+  queryQuestionnaireBank,
+  lookupNaicsSic,
+  queryDataset,
+} = datasetsMod;
 
 const {
   lintOutreach,
@@ -189,6 +200,84 @@ function loadEvidenceForRun(options = {}, input = {}) {
     now: options.now || new Date(),
     strictSymlinks: Boolean(options.strictSymlinks),
   });
+}
+
+function buildDatasetOptions(options = {}, input = {}, evidence = null) {
+  const data = isPlainObject(input) ? input : {};
+  const ctx = resolveCompartmentContext(options, data);
+  const compartment =
+    ctx.requestedCompartment ||
+    (evidence && evidence.compartment) ||
+    undefined;
+  const enclaveId =
+    ctx.requestedEnclaveId !== undefined
+      ? ctx.requestedEnclaveId
+      : evidence && evidence.enclaveId !== undefined
+        ? evidence.enclaveId
+        : undefined;
+  const enclave = Boolean(
+    ctx.enclaveFlag ||
+      (evidence && evidence.isRegulated) ||
+      (compartment && REGULATED_COMPARTMENTS.includes(compartment))
+  );
+  const datasetsDir =
+    options.datasetsDir !== undefined
+      ? options.datasetsDir
+      : data.datasetsDir !== undefined
+        ? data.datasetsDir
+        : undefined;
+
+  return {
+    env: options.env || process.env,
+    homeDir: options.homeDir,
+    datasetsDir,
+    enclave,
+    compartment,
+    enclaveId,
+    findBinary: options.findBinary,
+    execFileSync: options.execFileSync,
+    maxBytes: options.maxOutputBytes || MAX_ENGINE_OUTPUT_BYTES,
+  };
+}
+
+function loadDatasetRecordsPaged(queryFn, baseOpts, maxRecords = 128) {
+  const pageSize = 50;
+  let offset = 0;
+  let firstMeta = null;
+  const records = [];
+
+  while (records.length < maxRecords) {
+    const res = queryFn(
+      Object.assign({}, baseOpts, {
+        limit: Math.min(pageSize, maxRecords - records.length),
+        offset,
+        maxBytes: 256 * 1024,
+      })
+    );
+    if (!res || !res.ok) {
+      return {
+        ok: false,
+        errorResult: res || {
+          ok: false,
+          status: 'error',
+          errorCode: 'DATASET_QUERY_FAILED',
+          error: 'Dataset query failed',
+        },
+        records: [],
+      };
+    }
+    if (!firstMeta) firstMeta = res;
+    const batch = Array.isArray(res.results) ? res.results : [];
+    records.push(...batch);
+    if (!res.hasMore || batch.length === 0) break;
+    offset += batch.length;
+  }
+
+  return {
+    ok: true,
+    meta: firstMeta,
+    records,
+  };
 }
 
 /**
@@ -580,6 +669,35 @@ function detectIcpInputScale(input) {
   return 'ratio';
 }
 
+const CANONICAL_SEGMENT_ALIASES = Object.freeze({
+  'b2b-saas': Object.freeze(['b2b saas', 'saas', 'software publishers', 'software']),
+  'enterprise-it': Object.freeze(['enterprise it', 'enterprise software', 'systems design', 'it services']),
+  'cloud-infrastructure': Object.freeze(['cloud infrastructure', 'cloud', 'data processing', 'hosting']),
+  'financial-services': Object.freeze(['financial services', 'fintech', 'regulated fintech', 'banking', 'finsec']),
+  'healthcare-hospital': Object.freeze(['healthcare', 'hospital', 'medical', 'hipaa', 'healthtech', 'clinical']),
+  'defense-aerospace': Object.freeze(['defense', 'aerospace', 'cmmc', 'dod', 'dib', 'regulated defense']),
+  'federal-defense': Object.freeze(['federal', 'defense', 'national security', 'cmmc', 'gov', 'public sector']),
+  'higher-education': Object.freeze(['higher education', 'education', 'university', 'college', 'edtech', 'hecvat']),
+});
+
+function buildFirmographicMatchBlob(rawSegment, matchRec) {
+  if (!matchRec) return rawSegment || '';
+  const canonical = String(matchRec.canonicalSegment || '').toLowerCase();
+  const aliases = CANONICAL_SEGMENT_ALIASES[canonical] || [];
+  const parts = [
+    rawSegment,
+    canonical,
+    canonical.replace(/-/g, ' '),
+    matchRec.title,
+    matchRec.sector,
+    matchRec.regulatedSector ? 'regulated' : '',
+    ...(Array.isArray(matchRec.compartments) ? matchRec.compartments : []),
+    ...(Array.isArray(matchRec.complianceFrameworks) ? matchRec.complianceFrameworks : []),
+    ...aliases,
+  ];
+  return parts.filter(Boolean).join(' | ');
+}
+
 function scoreIcp(input = {}, options = {}) {
   const data = isPlainObject(input) ? input : {};
   const evidence = loadEvidenceForRun(options, data);
@@ -591,9 +709,111 @@ function scoreIcp(input = {}, options = {}) {
   };
   const enclaveMode = Boolean(options.enclave || data.enclave || evidence.isRegulated);
   const accountSlug = toSafeSlug(data.accountSlug || data.slug || data.account || 'acct-unspecified', 'acct-unspecified');
-  const segment = sanitizeText(data.segment || '', { maxLength: 120 });
+  const rawSegment = sanitizeText(data.segment || '', { maxLength: 120 });
   const buyerRole = sanitizeText(data.buyerRole || data.title || '', { maxLength: 120 });
   const painTrigger = sanitizeText(data.painTrigger || '', { maxLength: 200 });
+
+  // Optional deterministic NAICS/SIC firmographic enrichment via offline dataset store
+  const rawNaics =
+    options.naics !== undefined ? options.naics : (data.naics !== undefined ? data.naics : data.naicsCode);
+  const rawSic =
+    options.sic !== undefined ? options.sic : (data.sic !== undefined ? data.sic : data.sicCode);
+  const rawCode =
+    options.code !== undefined ? options.code : (data.industryCode !== undefined ? data.industryCode : data.code);
+  const hasFirmographicCode = Boolean(
+    (rawNaics !== undefined && rawNaics !== null && String(rawNaics).trim() !== '') ||
+    (rawSic !== undefined && rawSic !== null && String(rawSic).trim() !== '') ||
+    (rawCode !== undefined && rawCode !== null && String(rawCode).trim() !== '')
+  );
+
+  let firmographics = null;
+  let enclaveIndicators = null;
+  let normalizedSegment = null;
+  let firmographicMatchRec = null;
+
+  if (hasFirmographicCode) {
+    const dsOpts = buildDatasetOptions(options, data, evidence);
+    const lookupRes = lookupNaicsSic(
+      Object.assign({}, dsOpts, {
+        naics: rawNaics !== undefined && rawNaics !== null ? String(rawNaics) : undefined,
+        sic: rawSic !== undefined && rawSic !== null ? String(rawSic) : undefined,
+        code: rawCode !== undefined && rawCode !== null ? String(rawCode) : undefined,
+        limit: 5,
+      })
+    );
+    if (!lookupRes.ok) {
+      return {
+        ok: false,
+        command: 'score-icp',
+        accountSlug,
+        status: lookupRes.status || 'dataset_error',
+        errorCode: lookupRes.errorCode || 'FIRMOGRAPHICS_LOOKUP_FAILED',
+        error: lookupRes.error || 'Failed to verify naics-sic-firmographics dataset',
+        compartment: evidence.compartment,
+        enclaveId: evidence.enclaveId,
+        enclaveMode,
+        externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
+      };
+    }
+
+    if (lookupRes.matched && lookupRes.match) {
+      const m = lookupRes.match;
+      firmographicMatchRec = m;
+      normalizedSegment = m.canonicalSegment;
+      const regulatedIndicators = (Array.isArray(m.compartments) ? m.compartments : []).filter((c) =>
+        REGULATED_COMPARTMENTS.includes(c)
+      );
+      const enclaveRecommended = Boolean(
+        m.enclaveRecommended || m.regulatedSector || regulatedIndicators.length > 0
+      );
+      const recommendedCompartment = regulatedIndicators[0] || (m.compartments && m.compartments[0]) || 'commercial';
+      const compartmentMismatch =
+        regulatedIndicators.length > 0 && !regulatedIndicators.includes(evidence.compartment);
+
+      firmographics = {
+        source: lookupRes.source,
+        datasetVersion: lookupRes.version,
+        synced: Boolean(lookupRes.synced),
+        fallbackUsed: Boolean(lookupRes.fallbackUsed),
+        matched: true,
+        naics: m.naics,
+        sic: m.sic,
+        title: m.title,
+        sector: m.sector,
+        canonicalSegment: m.canonicalSegment,
+        regulatedSector: Boolean(m.regulatedSector),
+        compartments: m.compartments,
+        enclaveRecommended,
+        complianceFrameworks: m.complianceFrameworks,
+      };
+      enclaveIndicators = {
+        regulatedSector: Boolean(m.regulatedSector),
+        enclaveRecommended,
+        compartments: regulatedIndicators,
+        recommendedCompartment,
+        complianceFrameworks: m.complianceFrameworks,
+        compartmentMismatch,
+        recommendation:
+          enclaveRecommended && compartmentMismatch
+            ? `Regulated sector (${regulatedIndicators.join('/')}) detected via NAICS/SIC; run with --enclave --compartment ${recommendedCompartment} and isolate enclave memory.`
+            : null,
+      };
+    } else {
+      firmographics = {
+        source: lookupRes.source,
+        datasetVersion: lookupRes.version,
+        synced: Boolean(lookupRes.synced),
+        fallbackUsed: Boolean(lookupRes.fallbackUsed),
+        matched: false,
+        naics: lookupRes.query ? lookupRes.query.naics : null,
+        sic: lookupRes.query ? lookupRes.query.sic : null,
+        code: lookupRes.query ? lookupRes.query.code : null,
+        syncHint: lookupRes.syncHint || null,
+      };
+    }
+  }
+
+  const segment = rawSegment || normalizedSegment || '';
 
   // Collect disqualifier hits (explicit flag, explicit list, or qualitative match against .dealmaker.json)
   const disqualifierReasons = [];
@@ -622,7 +842,15 @@ function scoreIcp(input = {}, options = {}) {
     }
   }
 
-  const qualitativeBlob = [segment, buyerRole, painTrigger, data.notes || ''].filter(Boolean).join(' | ');
+  const qualitativeBlob = [
+    segment,
+    firmographicMatchRec ? `${firmographicMatchRec.title} ${firmographicMatchRec.sector} ${firmographicMatchRec.canonicalSegment}` : '',
+    buyerRole,
+    painTrigger,
+    data.notes || '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
   if (qualitativeBlob && icpDef.disqualifiers.length > 0) {
     const matchedDisq = matchesCriterionList(qualitativeBlob, icpDef.disqualifiers);
     if (matchedDisq.matched) {
@@ -648,6 +876,9 @@ function scoreIcp(input = {}, options = {}) {
       command: 'score-icp',
       accountSlug,
       segment: segment || 'unspecified',
+      normalizedSegment,
+      firmographics,
+      enclaveIndicators,
       compartment: evidence.compartment,
       enclaveId: evidence.enclaveId,
       enclaveMode,
@@ -678,10 +909,24 @@ function scoreIcp(input = {}, options = {}) {
   const scale = detectIcpInputScale(data);
 
   let segPts;
+  let segmentMatchSource = 'unspecified';
   if (data.segmentMatch !== undefined && data.segmentMatch !== null) {
     segPts = resolveDimensionPoints(data.segmentMatch, 25, scale);
+    segmentMatchSource = 'explicit';
+  } else if (firmographicMatchRec) {
+    const matchBlob = buildFirmographicMatchBlob(rawSegment, firmographicMatchRec);
+    if (icpDef.targetSegments.length > 0) {
+      const segCheck = matchesCriterionList(matchBlob, icpDef.targetSegments);
+      segPts = segCheck.matched ? 25 : 5;
+      segmentMatchSource = segCheck.matched ? 'naics-sic-target-match' : 'naics-sic-outside-target';
+    } else {
+      segPts = 15;
+      segmentMatchSource = 'naics-sic-normalized-baseline';
+    }
   } else if (segment && icpDef.targetSegments.length > 0) {
-    segPts = matchesCriterionList(segment, icpDef.targetSegments).matched ? 25 : 5;
+    const segCheck = matchesCriterionList(segment, icpDef.targetSegments);
+    segPts = segCheck.matched ? 25 : 5;
+    segmentMatchSource = segCheck.matched ? 'segment-target-match' : 'segment-outside-target';
   } else {
     segPts = 0;
   }
@@ -763,6 +1008,10 @@ function scoreIcp(input = {}, options = {}) {
     command: 'score-icp',
     accountSlug,
     segment: segment || 'unspecified',
+    normalizedSegment,
+    segmentMatchSource,
+    firmographics,
+    enclaveIndicators,
     compartment: evidence.compartment,
     enclaveId: evidence.enclaveId,
     enclaveMode,
@@ -1365,12 +1614,44 @@ function uniqueSources(list) {
   return Array.from(new Set(list.filter(Boolean)));
 }
 
-function answerSingleQuestion(q, framework, evidence) {
+function resolveRubricMatchesForQuestion(q, domain, rubricCtx) {
+  if (!rubricCtx) return [];
+  const matched = [];
+  const seen = new Set();
+  const push = (rec) => {
+    if (!rec || !rec.controlId) return;
+    const key = rec.controlId.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      matched.push(rec);
+    }
+  };
+
+  if (Array.isArray(q && q.rubricControlIds) && rubricCtx.rubricById) {
+    for (const rawId of q.rubricControlIds) {
+      const rec = rubricCtx.rubricById.get(String(rawId || '').trim().toLowerCase());
+      if (rec) push(rec);
+    }
+  }
+
+  if (matched.length === 0 && domain && domain !== 'unmapped' && rubricCtx.rubricsByDomain) {
+    const domainList = rubricCtx.rubricsByDomain.get(domain) || [];
+    for (const rec of domainList.slice(0, 3)) {
+      push(rec);
+    }
+  }
+
+  return matched;
+}
+
+function answerSingleQuestion(q, framework, evidence, rubricCtx = null) {
   const id = sanitizeText(q.id || 'Q-01', { maxLength: 48 });
   const questionText = sanitizeText(q.question || '', { maxLength: 320 });
   const topic = classifyQuestionTopic(q);
   const domain = sanitizeText(q.domain || topic, { maxLength: 48 }).toLowerCase();
   const controls = Array.isArray(evidence.controls) ? evidence.controls : [];
+  const matchedRubrics = resolveRubricMatchesForQuestion(q, domain, rubricCtx);
+  const rubricControlIds = uniqueSources(matchedRubrics.map((r) => r.controlId)).slice(0, 6);
 
   const finalize = ({
     status,
@@ -1405,6 +1686,9 @@ function answerSingleQuestion(q, framework, evidence) {
       evidenceGap: evidenceGap ? sanitizeText(evidenceGap, { maxLength: 240 }) : null,
       compartment: evidence.compartment,
     };
+    if (rubricCtx) {
+      res.rubricControlIds = rubricControlIds;
+    }
     if (compliancePosture) {
       res.compliancePosture = compliancePosture;
     }
@@ -1717,6 +2001,66 @@ function answerSingleQuestion(q, framework, evidence) {
     });
   }
 
+  // Rubric-mapped extended control domains (when offline compliance-rubrics maps a control ID
+  // outside the 11 core topics): only ANSWER when verified RedLine/InfraSmith/TinFoil/repo controls
+  // exist for that rubric domain; otherwise fail closed with NEEDS_VERIFICATION & INV-DC-10 lock.
+  if (matchedRubrics.length > 0) {
+    const hasComplianceRubric = matchedRubrics.some((r) => r.domain === 'compliance');
+    if (hasComplianceRubric) {
+      const rl = evidence.peers.redline;
+      const cites = rl && rl.present ? ['.redline.json'] : [];
+      return finalize({
+        status: 'NEEDS_VERIFICATION',
+        answer: `${HARD_COPY_LOCK_RECOMMENDATION}. Mapped rubric controls (${rubricControlIds.join(', ')}) require verified active auditor attestation in .redline.json.`,
+        certified: false,
+        hardCopyLockApplied: true,
+        citations: cites,
+        evidenceGap: `No verified active auditor attestation for rubric control(s) ${rubricControlIds.join(', ')}; INV-DC-10 Hard Copy Lock enforces "${HARD_COPY_LOCK_RECOMMENDATION}".`,
+        compliancePosture: HARD_COPY_LOCK_RECOMMENDATION,
+      });
+    }
+
+    const rubricDomains = new Set(matchedRubrics.map((r) => r.domain).filter(Boolean));
+    const allowedPeerFiles = new Set(
+      matchedRubrics
+        .flatMap((r) => (Array.isArray(r.peerSources) ? r.peerSources : []))
+        .map((p) => `.${String(p).toLowerCase()}.json`)
+    );
+    const allowedRepoFiles = new Set(
+      matchedRubrics
+        .flatMap((r) => (Array.isArray(r.repoEvidence) ? r.repoEvidence : []))
+        .map((f) => String(f).toLowerCase())
+    );
+
+    const rubricBackedControls = controls.filter((c) => {
+      if (!c || !c.verified) return false;
+      if (!rubricDomains.has(c.domain)) return false;
+      if (allowedPeerFiles.size === 0 && allowedRepoFiles.size === 0) return true;
+      const srcLower = String(c.source || '').toLowerCase();
+      return (
+        allowedPeerFiles.has(srcLower) ||
+        allowedRepoFiles.has(srcLower) ||
+        allowedRepoFiles.has(path.posix.basename(srcLower)) ||
+        c.domain === domain
+      );
+    });
+
+    if (rubricBackedControls.length > 0) {
+      return finalize({
+        status: 'ANSWERED',
+        answer: rubricBackedControls.slice(0, 3).map((c) => c.summary).join(' | '),
+        citations: rubricBackedControls.map((c) => c.source),
+      });
+    }
+
+    return finalize({
+      status: 'NEEDS_VERIFICATION',
+      answer: null,
+      citations: [],
+      evidenceGap: `No verified RedLine, InfraSmith, TinFoil, or repo evidence satisfies rubric control(s) ${rubricControlIds.join(', ')}.`,
+    });
+  }
+
   // Unmapped / unsupported control — fail closed with NEEDS_VERIFICATION
   return finalize({
     status: 'NEEDS_VERIFICATION',
@@ -1734,10 +2078,17 @@ function renderQuestionnaireMarkdown(result) {
     `- **Compartment:** \`${result.compartment}\`${result.enclaveId ? ` (Enclave: \`${result.enclaveId}\`)` : ''}`,
     `- **Compliance Posture (INV-DC-10):** ${result.compliancePosture}`,
     `- **Summary:** ${result.summary.answered} answered, ${result.summary.needsVerification} needs verification (${result.summary.total} total)`,
+  ];
+  if (result.datasets && result.datasets.questionnaireBank && result.datasets.complianceRubrics) {
+    lines.push(
+      `- **Datasets:** bank=\`${result.datasets.questionnaireBank.source}\` (${result.datasets.questionnaireBank.version || 'n/a'}), rubrics=\`${result.datasets.complianceRubrics.source}\` (${result.datasets.complianceRubrics.version || 'n/a'})`
+    );
+  }
+  lines.push(
     '',
     '| ID | Domain | Status | Answer / Readiness Statement | Citations | Evidence Gap |',
-    '| :--- | :--- | :--- | :--- | :--- | :--- |',
-  ];
+    '| :--- | :--- | :--- | :--- | :--- | :--- |'
+  );
 
   const esc = (v) => String(v || '—').replace(/\|/g, '\\|').replace(/\n/g, ' ');
   for (const item of result.answers) {
@@ -1757,21 +2108,124 @@ function autofillQuestionnaire(input = {}, options = {}) {
   const evidence = loadEvidenceForRun(options, data);
   const enclaveMode = Boolean(options.enclave || data.enclave || evidence.isRegulated);
 
-  const rawQuestions =
-    Array.isArray(data.questions) && data.questions.length > 0
-      ? data.questions.slice(0, 128).map((q, idx) =>
-          typeof q === 'string'
-            ? { id: `Q-${String(idx + 1).padStart(2, '0')}`, question: q }
-            : isPlainObject(q)
-              ? q
-              : { id: `Q-${String(idx + 1).padStart(2, '0')}`, question: String(q) }
-        )
-      : getQuestionnaireBank(framework);
+  // Load offline SHA-256-verified questionnaire control bank + compliance rubrics (fail closed on tamper/security error)
+  const dsOpts = buildDatasetOptions(options, data, evidence);
+  const bankLoad = loadDatasetRecordsPaged(
+    queryQuestionnaireBank,
+    Object.assign({}, dsOpts, { framework }),
+    128
+  );
+  if (!bankLoad.ok) {
+    const err = bankLoad.errorResult;
+    return {
+      ok: false,
+      command: 'autofill-questionnaire',
+      framework,
+      datasetId: 'csa-caiq-sig-lite',
+      status: err.status || 'dataset_error',
+      errorCode: err.errorCode || 'QUESTIONNAIRE_BANK_ERROR',
+      error: err.error || 'Failed to verify csa-caiq-sig-lite dataset',
+      compartment: evidence.compartment,
+      enclaveId: evidence.enclaveId,
+      enclaveMode,
+      externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
+    };
+  }
 
-  const answers = rawQuestions.map((q) => answerSingleQuestion(q, framework, evidence));
+  const rubricLoad = loadDatasetRecordsPaged(queryComplianceRubrics, dsOpts, 200);
+  if (!rubricLoad.ok) {
+    const err = rubricLoad.errorResult;
+    return {
+      ok: false,
+      command: 'autofill-questionnaire',
+      framework,
+      datasetId: 'compliance-rubrics',
+      status: err.status || 'dataset_error',
+      errorCode: err.errorCode || 'COMPLIANCE_RUBRICS_ERROR',
+      error: err.error || 'Failed to verify compliance-rubrics dataset',
+      compartment: evidence.compartment,
+      enclaveId: evidence.enclaveId,
+      enclaveMode,
+      externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
+    };
+  }
+
+  const bankMeta = bankLoad.meta;
+  const rubricMeta = rubricLoad.meta;
+
+  const bankById = new Map();
+  for (const item of bankLoad.records) {
+    if (item && item.id) {
+      bankById.set(String(item.id).trim().toLowerCase(), item);
+    }
+  }
+
+  const rubricById = new Map();
+  const rubricsByDomain = new Map();
+  for (const rec of rubricLoad.records) {
+    if (!rec) continue;
+    if (rec.controlId) {
+      rubricById.set(String(rec.controlId).trim().toLowerCase(), rec);
+    }
+    if (rec.domain) {
+      const domKey = String(rec.domain).trim().toLowerCase();
+      if (!rubricsByDomain.has(domKey)) {
+        rubricsByDomain.set(domKey, []);
+      }
+      rubricsByDomain.get(domKey).push(rec);
+    }
+  }
+  const rubricCtx = { rubricById, rubricsByDomain };
+
+  let rawQuestions;
+  if (Array.isArray(data.questions) && data.questions.length > 0) {
+    rawQuestions = data.questions.slice(0, 128).map((q, idx) => {
+      const normalizedQ =
+        typeof q === 'string'
+          ? { id: `Q-${String(idx + 1).padStart(2, '0')}`, question: q }
+          : isPlainObject(q)
+            ? Object.assign({}, q)
+            : { id: `Q-${String(idx + 1).padStart(2, '0')}`, question: String(q) };
+      const lookupId = String(normalizedQ.id || normalizedQ.controlId || '').trim().toLowerCase();
+      const bankMatch = lookupId ? bankById.get(lookupId) : null;
+      if (bankMatch) {
+        if (!normalizedQ.id) normalizedQ.id = bankMatch.id;
+        if (!normalizedQ.domain && bankMatch.domain) normalizedQ.domain = bankMatch.domain;
+        if (!normalizedQ.topic && bankMatch.topic) normalizedQ.topic = bankMatch.topic;
+        if (!normalizedQ.targetFramework && bankMatch.targetFramework) {
+          normalizedQ.targetFramework = bankMatch.targetFramework;
+        }
+        if (!normalizedQ.question && bankMatch.question) normalizedQ.question = bankMatch.question;
+        if (
+          (!Array.isArray(normalizedQ.rubricControlIds) || normalizedQ.rubricControlIds.length === 0) &&
+          Array.isArray(bankMatch.rubricControlIds) &&
+          bankMatch.rubricControlIds.length > 0
+        ) {
+          normalizedQ.rubricControlIds = [...bankMatch.rubricControlIds];
+        }
+      }
+      return normalizedQ;
+    });
+  } else if (bankMeta && bankMeta.synced && bankLoad.records.length > 0) {
+    rawQuestions = bankLoad.records.map((item) => Object.assign({}, item));
+  } else {
+    // Graceful fallback: retain full 10-domain core bank while attaching rubric mappings from fallback dataset
+    rawQuestions = getQuestionnaireBank(framework).map((q) => {
+      const bankMatch = q.id ? bankById.get(String(q.id).trim().toLowerCase()) : null;
+      if (bankMatch && Array.isArray(bankMatch.rubricControlIds) && bankMatch.rubricControlIds.length > 0) {
+        return Object.assign({}, q, { rubricControlIds: [...bankMatch.rubricControlIds] });
+      }
+      return q;
+    });
+  }
+
+  const answers = rawQuestions.map((q) => answerSingleQuestion(q, framework, evidence, rubricCtx));
   const answeredCount = answers.filter((a) => a.status === 'ANSWERED').length;
   const needsVerificationCount = answers.filter((a) => a.status === 'NEEDS_VERIFICATION').length;
   const hardCopyLockCount = answers.filter((a) => a.hardCopyLockApplied).length;
+  const rubricMappedCount = answers.filter(
+    (a) => Array.isArray(a.rubricControlIds) && a.rubricControlIds.length > 0
+  ).length;
 
   const result = {
     ok: true,
@@ -1784,11 +2238,34 @@ function autofillQuestionnaire(input = {}, options = {}) {
     certified: evidence.attestationStatus.certified,
     hardCopyLock: evidence.attestationStatus.hardCopyLock,
     recommendedCopy: HARD_COPY_LOCK_RECOMMENDATION,
+    datasets: {
+      questionnaireBank: {
+        datasetId: 'csa-caiq-sig-lite',
+        status: bankMeta.status,
+        synced: Boolean(bankMeta.synced),
+        fallbackUsed: Boolean(bankMeta.fallbackUsed),
+        source: bankMeta.source,
+        version: bankMeta.version || null,
+        sha256: bankMeta.sha256 || null,
+      },
+      complianceRubrics: {
+        datasetId: 'compliance-rubrics',
+        status: rubricMeta.status,
+        synced: Boolean(rubricMeta.synced),
+        fallbackUsed: Boolean(rubricMeta.fallbackUsed),
+        source: rubricMeta.source,
+        version: rubricMeta.version || null,
+        sha256: rubricMeta.sha256 || null,
+        loadedCount: rubricLoad.records.length,
+        mappedQuestionsCount: rubricMappedCount,
+      },
+    },
     summary: {
       total: answers.length,
       answered: answeredCount,
       needsVerification: needsVerificationCount,
       hardCopyLockAppliedCount: hardCopyLockCount,
+      rubricMappedCount,
       sourcesUsed: uniqueSources(answers.flatMap((a) => a.citations)),
     },
     answers,
@@ -2307,6 +2784,8 @@ function exportProposal(input = {}, options = {}) {
 function getStatus(options = {}) {
   const evidence = loadEvidenceForRun(options, {});
   const enclaveMode = Boolean(options.enclave || evidence.isRegulated);
+  const dsStatus = getDatasetStatus(buildDatasetOptions(options, {}, evidence));
+  const dsSummary = isPlainObject(dsStatus && dsStatus.summary) ? dsStatus.summary : null;
 
   return {
     ok: true,
@@ -2354,6 +2833,29 @@ function getStatus(options = {}) {
       vibesPresent: evidence.vibes.present,
       slaVerified: evidence.slaBounds.verified,
     },
+    datasets: {
+      ok: Boolean(dsStatus && dsStatus.ok),
+      datasetsDirSource: (dsStatus && dsStatus.datasetsDirSource) || null,
+      total: dsSummary ? dsSummary.total : DATASET_IDS.length,
+      syncedCount: dsSummary ? dsSummary.syncedCount : 0,
+      fallbackCount: dsSummary ? dsSummary.fallbackCount : 0,
+      corruptCount: dsSummary ? dsSummary.corruptCount : 0,
+      securityErrorCount: dsSummary ? dsSummary.securityErrorCount : 0,
+      failedCount: dsSummary ? dsSummary.failedCount : (dsStatus && dsStatus.ok ? 0 : DATASET_IDS.length),
+      allSynced: Boolean(dsSummary && dsSummary.allSynced),
+      tools: (dsStatus && dsStatus.tools) || { duckdb: { available: false }, jq: { available: false } },
+      items: Array.isArray(dsStatus && dsStatus.datasets)
+        ? dsStatus.datasets.map((d) => ({
+            id: d.id,
+            status: d.status,
+            synced: Boolean(d.synced),
+            fallbackUsed: Boolean(d.fallbackUsed),
+            source: d.source,
+            version: d.version || null,
+          }))
+        : [],
+      error: dsStatus && !dsStatus.ok && dsStatus.error ? dsStatus.error : null,
+    },
     marginFloors: {
       source: evidence.marginFloors.source,
       maxDiscountPct: evidence.marginFloors.maxDiscountPct,
@@ -2362,6 +2864,124 @@ function getStatus(options = {}) {
       minPilotAcvUsd: evidence.marginFloors.minPilotAcvUsd,
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// 6. Offline Datasets Subcommand (datasets [status|query])
+// ---------------------------------------------------------------------------
+
+function runDatasetsCommand(input = {}, options = {}) {
+  const data = isPlainObject(input) ? input : {};
+  const subargs = Array.isArray(options.subargs) ? options.subargs : [];
+  const rawAction =
+    (subargs[0] ? String(subargs[0]).trim().toLowerCase() : '') ||
+    (options.action ? String(options.action).trim().toLowerCase() : '') ||
+    (data.action ? String(data.action).trim().toLowerCase() : '');
+
+  const hasQueryParams = Boolean(
+    options.q !== undefined ||
+      data.q !== undefined ||
+      options.naics !== undefined ||
+      data.naics !== undefined ||
+      options.sic !== undefined ||
+      data.sic !== undefined ||
+      options.code !== undefined ||
+      data.code !== undefined ||
+      options.domain !== undefined ||
+      data.domain !== undefined ||
+      options.controlId !== undefined ||
+      data.controlId !== undefined ||
+      options.sql !== undefined ||
+      data.sql !== undefined
+  );
+
+  const action = rawAction || (hasQueryParams ? 'query' : 'status');
+  if (action !== 'status' && action !== 'query') {
+    const err = new Error(`Unknown datasets subcommand "${action}". Expected "status" or "query".`);
+    err.exitCode = 2;
+    throw err;
+  }
+
+  const dsOpts = buildDatasetOptions(options, data);
+  const datasetId =
+    options.dataset ||
+    data.dataset ||
+    data.datasetId ||
+    (subargs[1] ? String(subargs[1]).trim() : null) ||
+    null;
+
+  if (action === 'status') {
+    const res = getDatasetStatus(
+      Object.assign({}, dsOpts, {
+        dataset: datasetId || undefined,
+      })
+    );
+    const wrapped = Object.assign({}, res, {
+      command: 'datasets',
+      action: 'status',
+      externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
+    });
+    if (wrapped.status === 'unknown_dataset') {
+      wrapped.exitCode = 2;
+    }
+    if (options.out && wrapped.ok) {
+      return maybeWriteAuditorArtifact(wrapped, options, `${LOCAL_EXPORT_DIR}/datasets-status.json`);
+    }
+    return wrapped;
+  }
+
+  if (!datasetId) {
+    return {
+      ok: false,
+      command: 'datasets',
+      action: 'query',
+      datasetId: null,
+      status: 'invalid_query',
+      errorCode: 'MISSING_DATASET_ID',
+      error: `Specify --dataset <${DATASET_IDS.join('|')}> for datasets query`,
+      results: [],
+      exitCode: 2,
+      externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
+    };
+  }
+
+  const queryRes = queryDataset(
+    datasetId,
+    Object.assign({}, dsOpts, {
+      q: options.q !== undefined ? options.q : data.q,
+      limit: options.limit !== undefined ? options.limit : data.limit,
+      offset: options.offset !== undefined ? options.offset : data.offset,
+      framework: options.framework !== undefined ? options.framework : data.framework,
+      domain: options.domain !== undefined ? options.domain : data.domain,
+      controlId:
+        options.controlId !== undefined
+          ? options.controlId
+          : (data.controlId !== undefined ? data.controlId : data.id),
+      naics: options.naics !== undefined ? options.naics : data.naics,
+      sic: options.sic !== undefined ? options.sic : data.sic,
+      code: options.code !== undefined ? options.code : data.code,
+      sql: options.sql !== undefined ? options.sql : data.sql,
+      regulatedOnly: Boolean(options.regulatedOnly || data.regulatedOnly),
+      maxBytes: options.out ? 256 * 1024 : (options.maxOutputBytes || MAX_ENGINE_OUTPUT_BYTES),
+    })
+  );
+
+  const wrapped = Object.assign({}, queryRes, {
+    command: 'datasets',
+    action: 'query',
+    externalMessageStatus: EXTERNAL_MESSAGE_LOCK,
+  });
+  if (wrapped.status === 'unknown_dataset') {
+    wrapped.exitCode = 2;
+  }
+  if (options.out && wrapped.ok) {
+    return maybeWriteAuditorArtifact(
+      wrapped,
+      options,
+      `${LOCAL_EXPORT_DIR}/${toSafeSlug(datasetId, 'dataset')}-query.json`
+    );
+  }
+  return wrapped;
 }
 
 // ---------------------------------------------------------------------------
@@ -2399,6 +3019,7 @@ const ENGINE_COMMANDS = {
     maybeWriteAuditorArtifact(auditPipeline(input, opts), opts, `${LOCAL_EXPORT_DIR}/pipeline-audit.json`),
   'verify-objections': (input, opts) =>
     maybeWriteAuditorArtifact(verifyObjections(input, opts), opts, `${LOCAL_EXPORT_DIR}/objections-audit.json`),
+  datasets: (input, opts) => runDatasetsCommand(input, opts),
   status: (_input, opts) => getStatus(opts),
 };
 
@@ -2417,6 +3038,18 @@ function parseCliArgs(argv) {
     enclaveId: undefined,
     framework: undefined,
     format: undefined,
+    dataset: undefined,
+    q: undefined,
+    limit: undefined,
+    offset: undefined,
+    datasetsDir: undefined,
+    domain: undefined,
+    controlId: undefined,
+    naics: undefined,
+    sic: undefined,
+    code: undefined,
+    sql: undefined,
+    regulatedOnly: false,
     help: false,
   };
 
@@ -2429,6 +3062,17 @@ function parseCliArgs(argv) {
     '--enclave-id',
     '--framework',
     '--format',
+    '--dataset',
+    '--q',
+    '--limit',
+    '--offset',
+    '--datasets-dir',
+    '--domain',
+    '--control-id',
+    '--naics',
+    '--sic',
+    '--code',
+    '--sql',
   ]);
 
   let i = 0;
@@ -2447,6 +3091,11 @@ function parseCliArgs(argv) {
     }
     if (token === '--enclave') {
       opts.enclave = true;
+      i += 1;
+      continue;
+    }
+    if (token === '--regulated-only') {
+      opts.regulatedOnly = true;
       i += 1;
       continue;
     }
@@ -2520,6 +3169,39 @@ function assignValueFlag(opts, flagName, value) {
     case '--format':
       opts.format = value;
       break;
+    case '--dataset':
+      opts.dataset = value;
+      break;
+    case '--q':
+      opts.q = value;
+      break;
+    case '--limit':
+      opts.limit = Number(value);
+      break;
+    case '--offset':
+      opts.offset = Number(value);
+      break;
+    case '--datasets-dir':
+      opts.datasetsDir = value;
+      break;
+    case '--domain':
+      opts.domain = value;
+      break;
+    case '--control-id':
+      opts.controlId = value;
+      break;
+    case '--naics':
+      opts.naics = value;
+      break;
+    case '--sic':
+      opts.sic = value;
+      break;
+    case '--code':
+      opts.code = value;
+      break;
+    case '--sql':
+      opts.sql = value;
+      break;
     default:
       throw new Error(`Unknown CLI flag: ${flagName}`);
   }
@@ -2562,7 +3244,8 @@ function formatHelpText() {
     '  lint-outreach            Lint outbound draft for spam/slop, brevity, StoryTeller, roadmap & INV-DC-10',
     '  audit-pipeline           Audit .dealmaker.json weighted ACV, happy-ears, floors & closed_won handoffs',
     '  verify-objections        Verify objectionPlaybook shipped/peer proofSource paths & truthfulness',
-    '  status                   Emit compact JSON summary of peers, evidence, and capabilities',
+    '  datasets [status|query]  Inspect or query offline SHA-256-verified datasets (<= 8192B JSON cap)',
+    '  status                   Emit compact JSON summary of peers, evidence, datasets, and capabilities',
     '',
     'Options:',
     '  --json                   Emit compact JSON to stdout (capped at <= 8192 bytes)',
@@ -2575,6 +3258,18 @@ function formatHelpText() {
     '  --enclave-id <slug>      Regulated enclave identifier slug',
     '  --framework <name>       Questionnaire framework: sig-lite | csa-caiq | hecvat',
     '  --format <md|json|both>  Export format for proposal/questionnaire artifacts',
+    '  --dataset <id>           Dataset ID: compliance-rubrics | csa-caiq-sig-lite | naics-sic-firmographics',
+    '  --q <term>               Search query term for datasets query',
+    '  --limit <n>              Max result rows per page (default 10-15, max 50)',
+    '  --offset <n>             Pagination offset for datasets query',
+    '  --datasets-dir <dir>     Explicit offline datasets mirror root (default: $CREW_CONFIG_DIR/datasets)',
+    '  --domain <name>          Filter rubrics/questionnaire bank by control domain',
+    '  --control-id <id>        Filter rubrics/questionnaire bank by exact control ID',
+    '  --naics <code>           NAICS code for score-icp / firmographics lookup',
+    '  --sic <code>             SIC code for score-icp / firmographics lookup',
+    '  --code <code>            Generic NAICS/SIC code for score-icp / firmographics lookup',
+    '  --regulated-only         Filter naics-sic-firmographics to regulated sectors only',
+    '  --sql <query>            Read-only DuckDB SELECT/WITH guard check (enclave-safe)',
     '  --help, -h               Show this help text',
   ].join('\n');
 }
@@ -2642,7 +3337,7 @@ function main(argv = process.argv.slice(2)) {
 
   try {
     const input = loadCliInput(parsed);
-    const { budgeted } = runCommand(parsed.command, input, {
+    const { result, budgeted } = runCommand(parsed.command, input, {
       cwd: parsed.cwd,
       out: parsed.out,
       enclave: parsed.enclave,
@@ -2650,11 +3345,26 @@ function main(argv = process.argv.slice(2)) {
       enclaveId: parsed.enclaveId,
       framework: parsed.framework,
       format: parsed.format,
+      dataset: parsed.dataset,
+      q: parsed.q,
+      limit: parsed.limit,
+      offset: parsed.offset,
+      datasetsDir: parsed.datasetsDir,
+      domain: parsed.domain,
+      controlId: parsed.controlId,
+      naics: parsed.naics,
+      sic: parsed.sic,
+      code: parsed.code,
+      sql: parsed.sql,
+      regulatedOnly: parsed.regulatedOnly,
       subargs: parsed.subargs,
       strictSymlinks: false,
       maxOutputBytes: cliMaxJsonBytes,
     });
     process.stdout.write(`${budgeted.json}\n`);
+    if (result && result.ok === false) {
+      return Number.isInteger(result.exitCode) ? result.exitCode : 1;
+    }
     return 0;
   } catch (err) {
     const exitCode = Number.isInteger(err && err.exitCode) ? err.exitCode : 1;
@@ -2702,6 +3412,7 @@ module.exports = {
   lintOutreach,
   auditPipeline,
   verifyObjections,
+  runDatasetsCommand,
   getStatus,
   parseCliArgs,
   runCommand,

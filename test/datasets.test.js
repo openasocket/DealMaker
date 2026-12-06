@@ -972,6 +972,8 @@ describe('Suite 5 — Enclave mode forbids remote URLs and DuckDB INSTALL/LOAD e
 
     const dirtyEnv = {
       PATH: '/usr/bin:/bin',
+      LANG: 'en_US.UTF-8',
+      TMPDIR: '/tmp',
       NODE_OPTIONS: '--require=/tmp/evil.js',
       LD_PRELOAD: '/tmp/evil.so',
       DYLD_INSERT_LIBRARIES: '/tmp/evil.dylib',
@@ -980,7 +982,10 @@ describe('Suite 5 — Enclave mode forbids remote URLs and DuckDB INSTALL/LOAD e
       AWS_SECRET_ACCESS_KEY: 'super-secret',
       GITHUB_TOKEN: 'ghp_secret',
       HF_TOKEN: 'hf_secret',
-      SAFE_KEEP: 'ok',
+      OPENAI_API_KEY: 'sk-test-secret',
+      ANTHROPIC_API_KEY: 'sk-ant-secret',
+      DUCKDB_MOTHERDUCK_TOKEN: 'md-secret',
+      ARBITRARY_SECRET: 'must-not-forward',
     };
 
     const res = datasets.runDuckDbReadOnlyQuery(
@@ -999,7 +1004,10 @@ describe('Suite 5 — Enclave mode forbids remote URLs and DuckDB INSTALL/LOAD e
     assert.ok(capturedCall, 'Expected mocked duckdb invocation');
     assert.equal(capturedCall.opts.shell, false);
     assert.ok(capturedCall.argv.includes(datasets.DUCKDB_ENCLAVE_INIT_SQL));
-    assert.equal(capturedCall.opts.env.SAFE_KEEP, 'ok');
+    assert.ok(datasets.DUCKDB_ENCLAVE_INIT_SQL.includes('allow_unsigned_extensions=false'));
+    assert.equal(capturedCall.opts.env.PATH, '/usr/bin:/bin');
+    assert.equal(capturedCall.opts.env.LANG, 'en_US.UTF-8');
+    assert.equal(capturedCall.opts.env.TMPDIR, '/tmp');
     assert.equal(capturedCall.opts.env.DUCKDB_AGENT_MODE, '0');
     for (const stripped of [
       'NODE_OPTIONS',
@@ -1010,6 +1018,10 @@ describe('Suite 5 — Enclave mode forbids remote URLs and DuckDB INSTALL/LOAD e
       'AWS_SECRET_ACCESS_KEY',
       'GITHUB_TOKEN',
       'HF_TOKEN',
+      'OPENAI_API_KEY',
+      'ANTHROPIC_API_KEY',
+      'DUCKDB_MOTHERDUCK_TOKEN',
+      'ARBITRARY_SECRET',
     ]) {
       assert.equal(
         Object.prototype.hasOwnProperty.call(capturedCall.opts.env, stripped),
@@ -1295,5 +1307,242 @@ describe('Suite 6 — End-to-end engine integration & <= 8192-byte output cap', 
     assert.ok(budgeted.bytes <= MAX_OUTPUT_BYTES);
     assert.equal(budgeted.truncated, true);
     assert.doesNotThrow(() => JSON.parse(budgeted.json));
+  });
+});
+
+// ============================================================================
+// Suite 7: Verifier Hardening Regressions (SQL guard, manifest pinning, globs,
+//          export-proposal fail-closed, --out protected stores & path redaction)
+// ============================================================================
+
+describe('Suite 7 — Verifier Hardening Regressions', () => {
+  it('blocks double-quoted, dollar-quoted, escape-string, local-file-reader, metadata, env, and concatenated-URL DuckDB bypasses', () => {
+    const bypassPayloads = [
+      'SELECT 1 AS "\'"; SET autoinstall_known_extensions=true; INSTALL httpfs; LOAD httpfs; SELECT 1 AS "\'"',
+      "SELECT $$'$$; SET autoinstall_known_extensions=true; INSTALL httpfs; LOAD httpfs; SELECT $$'$$",
+      "SELECT $tag$'$tag$; INSTALL httpfs; SELECT $tag$'$tag$",
+      "SELECT E'\\''; INSTALL httpfs; SELECT '",
+      'SELECT * FROM "read_text"(\'/etc/passwd\')',
+      'SELECT * FROM "INSTALL"(\'httpfs\')',
+      "SELECT * FROM read_text('/etc/passwd')",
+      "SELECT * FROM read_blob('/etc/passwd')",
+      "SELECT * FROM read_csv('/etc/passwd')",
+      "SELECT * FROM read_csv_auto('/etc/passwd')",
+      "SELECT * FROM glob('/etc/*')",
+      'SELECT * FROM duckdb_extensions()',
+      'SELECT * FROM duckdb_secrets()',
+      'SELECT * FROM duckdb_settings()',
+      "SELECT getenv('OPENAI_API_KEY')",
+      "SELECT current_setting('allow_unsigned_extensions')",
+      "SELECT * FROM read_parquet('https:' || '//evil.example/a.parquet')",
+      "SELECT * FROM read_parquet(concat('https://', 'evil.example/a.parquet'))",
+      "SELECT * FROM read_parquet('s3a://bucket/secret.parquet')",
+      "SELECT * FROM read_parquet('file:///etc/passwd')",
+      "SELECT * FROM read_parquet('/safe/dir/*.parquet')",
+      "SELECT * FROM read_json_auto('/safe/dir/data?.jsonl')",
+      "SELECT * FROM '/etc/passwd'",
+      "SELECT * FROM '/etc/*.conf'",
+      "SELECT * FROM parquet_scan('/etc/*.parquet')",
+      'SELECT * FROM pragma_database_list()',
+      'SELECT * FROM pragma_user_agent()',
+      "SELECT * FROM read_parquet('https:'\n'//evil.example/a.parquet')",
+      "SELECT * FROM 'https:'\n'//evil.example/a.parquet'",
+      "SELECT * FROM st_read('/etc/passwd')",
+    ];
+
+    let spawnCalls = 0;
+    const mockExecFileSync = () => {
+      spawnCalls += 1;
+      return '[]';
+    };
+
+    for (const sql of bypassPayloads) {
+      const checkEnclave = datasets.validateDuckDbSql(sql, { enclave: true });
+      assert.equal(checkEnclave.ok, false, `Enclave guard must reject: ${sql}`);
+      assert.equal(checkEnclave.status, 'enclave_violation', `Expected enclave_violation for: ${sql}`);
+
+      const checkStandard = datasets.validateDuckDbSql(sql, { enclave: false });
+      assert.equal(checkStandard.ok, false, `Standard guard must reject: ${sql}`);
+
+      const runRes = datasets.runDuckDbReadOnlyQuery(sql, {
+        enclave: true,
+        findBinary: () => '/usr/local/bin/duckdb',
+        execFileSync: mockExecFileSync,
+      });
+      assert.equal(runRes.ok, false);
+    }
+
+    assert.equal(spawnCalls, 0, 'Bypass payloads must never spawn duckdb');
+  });
+
+  it('prevents unpinned manifest.json override, conflicting checksums, empty manifestSha256, and glob bundle filenames', (t) => {
+    const sb = makeSandbox(t);
+
+    // 1. Direct-pinned current.json ignores unreferenced attacker manifest.json and still rejects tampered data
+    const directMirror = path.join(sb.base, 'direct-pin-mirror');
+    const seeded = seedDatasetBundle(directMirror, 'compliance-rubrics', {
+      version: 'v1',
+      dataFile: 'data.jsonl',
+      useManifest: false,
+      records: [{ controlId: 'SOC2-CC6.1', framework: 'soc2', title: 'Trusted' }],
+    });
+    fs.writeFileSync(seeded.dataAbsPath, '{"controlId":"EVIL","framework":"soc2","title":"Tampered"}\n', 'utf8');
+    const tamperedHash = sha256File(seeded.dataAbsPath);
+    // Attacker drops unpinned manifest.json matching tampered file
+    writeJson(seeded.versionDir, 'manifest.json', {
+      datasetId: 'compliance-rubrics',
+      version: 'v1',
+      files: [{ path: 'data.jsonl', sha256: tamperedHash }],
+    });
+    const overrideRes = datasets.resolveDatasetBundle('compliance-rubrics', { datasetsDir: directMirror });
+    assert.equal(overrideRes.ok, false);
+    assert.equal(overrideRes.status, 'corrupt_checksum');
+    assert.equal(overrideRes.errorCode, 'CHECKSUM_MISMATCH');
+
+    // 2. Conflicting SHA-256 between current.json and explicitly referenced manifest.json fails closed
+    const conflictMirror = path.join(sb.base, 'conflict-pin-mirror');
+    const conflictSeeded = seedDatasetBundle(conflictMirror, 'compliance-rubrics', {
+      version: 'v1',
+      dataFile: 'data.jsonl',
+      useManifest: true,
+      pinManifestSha256: false,
+      extraCurrent: { file: 'data.jsonl', sha256: 'a'.repeat(64) },
+      records: [{ controlId: 'SOC2-CC6.1', framework: 'soc2', title: 'Trusted' }],
+    });
+    assert.ok(conflictSeeded.manifestAbsPath);
+    const conflictRes = datasets.resolveDatasetBundle('compliance-rubrics', { datasetsDir: conflictMirror });
+    assert.equal(conflictRes.ok, false);
+    assert.equal(conflictRes.status, 'corrupt_checksum');
+    assert.equal(conflictRes.errorCode, 'CONFLICTING_CHECKSUM');
+
+    // 3. Explicit empty string or null manifestSha256 fails closed instead of skipping verification
+    for (const badManifestPin of ['', null, 'not-a-hash']) {
+      const badPinMirror = path.join(sb.base, `bad-mpin-${crypto.randomBytes(4).toString('hex')}`);
+      seedDatasetBundle(badPinMirror, 'compliance-rubrics', {
+        version: 'v1',
+        useManifest: true,
+        pinManifestSha256: false,
+        extraCurrent: { manifestSha256: badManifestPin },
+        records: [{ controlId: 'SOC2-CC6.1', framework: 'soc2', title: 'Test' }],
+      });
+      const badPinRes = datasets.resolveDatasetBundle('compliance-rubrics', { datasetsDir: badPinMirror });
+      assert.equal(badPinRes.ok, false, `Must reject manifestSha256=${JSON.stringify(badManifestPin)}`);
+      assert.equal(badPinRes.status, 'invalid_manifest');
+      assert.equal(badPinRes.errorCode, 'INVALID_MANIFEST_SHA256');
+    }
+
+    // 4. Glob metacharacters in pinned bundle filenames are rejected fail-closed
+    for (const globName of ['*.parquet', 'data?.jsonl', 'part[0].jsonl']) {
+      const check = datasets.validateRelativeBundlePath(globName);
+      assert.equal(check.ok, false, `Must reject glob filename "${globName}"`);
+      assert.equal(check.status, 'security_error');
+      assert.equal(check.errorCode, 'UNSAFE_BUNDLE_PATH');
+    }
+  });
+
+  it('fails closed in export-proposal on tampered datasets, protects --out stores, scrubs error paths, and allowlists child env', (t) => {
+    const sb = makeSandbox(t);
+    seedVerifiedWorkspace(sb.cwd);
+    const seeded = seedAllThreeMirrors(sb.datasetsRoot);
+
+    // 1. Tamper naics-sic-firmographics -> export-proposal MUST fail closed and write no artifact
+    fs.appendFileSync(seeded.firmographics.dataAbsPath, '{"naics":"999999","title":"Tampered"}\n', 'utf8');
+    const propOutRel = '.local/tampered-proposal.md';
+    const propCli = runCli(
+      [
+        'export-proposal',
+        '--input-json',
+        JSON.stringify({ accountSlug: 'aerospace-corp', naics: '336414' }),
+        '--out',
+        propOutRel,
+        '--json',
+      ],
+      { cwd: sb.cwd, env: sb.env }
+    );
+    assert.notEqual(propCli.status, 0);
+    const parsedProp = JSON.parse(propCli.stdout);
+    assert.equal(parsedProp.ok, false);
+    assert.equal(parsedProp.command, 'export-proposal');
+    assert.equal(parsedProp.status, 'corrupt_checksum');
+    assert.equal(fs.existsSync(path.join(sb.cwd, propOutRel)), false, 'Failed export-proposal must not write artifact');
+
+    // 2. datasets query --out rejects protected Crew stores & symlinks without mutating them
+    const protectedBefore = fs.readFileSync(path.join(sb.cwd, '.redline.json'), 'utf8');
+    for (const forbiddenOut of ['.dealmaker.json', '.redline.json', '.git/config', '../outside/leak.json']) {
+      const outCli = runCli(
+        [
+          'datasets',
+          'query',
+          '--dataset',
+          'compliance-rubrics',
+          '--out',
+          forbiddenOut,
+          '--json',
+        ],
+        { cwd: sb.cwd, env: sb.env }
+      );
+      assert.notEqual(outCli.status, 0, `datasets --out must block "${forbiddenOut}"`);
+    }
+    assert.equal(fs.readFileSync(path.join(sb.cwd, '.redline.json'), 'utf8'), protectedBefore);
+
+    // 3. Symlinked --out target rejected by datasets query
+    const symlinkOut = path.join(sb.cwd, '.local', 'symlink-out.json');
+    fs.mkdirSync(path.dirname(symlinkOut), { recursive: true });
+    fs.symlinkSync(path.join(sb.outsideDir, 'escaped.json'), symlinkOut);
+    const symOutCli = runCli(
+      ['datasets', 'query', '--dataset', 'compliance-rubrics', '--out', '.local/symlink-out.json', '--json'],
+      { cwd: sb.cwd, env: sb.env }
+    );
+    assert.notEqual(symOutCli.status, 0);
+
+    // 4. Local absolute path redaction in buildErrorEnvelope (datasetId) & DuckDB error messages
+    const syntheticUserRoot = ['', 'Users', 'alice'].join('/');
+    const syntheticUserBundle = `${syntheticUserRoot}/secret/bundle`;
+    const syntheticOptDuckdb = ['', 'opt', 'homebrew', 'bin', 'duckdb'].join('/');
+    const syntheticWinPath = ['C:', 'corp', 'data.parquet'].join('\\');
+
+    const badIdQuery = datasets.queryDataset(syntheticUserBundle, { env: sb.env });
+    assert.equal(badIdQuery.ok, false);
+    assert.equal(JSON.stringify(badIdQuery).includes(syntheticUserRoot), false);
+
+    const badIdStatus = datasets.getDatasetStatus({ dataset: syntheticUserBundle, env: sb.env });
+    assert.equal(badIdStatus.ok, false);
+    assert.equal(JSON.stringify(badIdStatus).includes(syntheticUserRoot), false);
+
+    const badIdCli = runCli(['datasets', 'query', '--dataset', syntheticUserBundle, '--json'], {
+      cwd: sb.cwd,
+      env: sb.env,
+    });
+    assert.notEqual(badIdCli.status, 0);
+    assert.equal(badIdCli.stdout.includes(syntheticUserRoot), false);
+
+    const duckErr = datasets.runDuckDbReadOnlyQuery("SELECT * FROM read_json_auto('/safe/data.jsonl')", {
+      findBinary: () => syntheticOptDuckdb,
+      execFileSync: () => {
+        throw new Error(`Failed to exec ${syntheticOptDuckdb} on /etc/passwd and ${syntheticWinPath}`);
+      },
+    });
+    assert.equal(duckErr.ok, false);
+    assert.equal(duckErr.error.includes(syntheticOptDuckdb), false);
+    assert.equal(duckErr.error.includes('/etc/passwd'), false);
+    assert.equal(duckErr.error.includes(syntheticWinPath), false);
+
+    // 5. scrubChildEnv strips arbitrary secrets even when enclave: false
+    const cleanNonEnclave = datasets.scrubChildEnv(
+      {
+        PATH: '/usr/bin',
+        OPENAI_API_KEY: 'sk-secret',
+        AWS_SECRET_ACCESS_KEY: 'aws-secret',
+        HTTP_PROXY: 'http://proxy.internal:8080',
+        DATABASE_URL: 'postgres://user:pass@host/db',
+      },
+      { enclave: false }
+    );
+    assert.equal(cleanNonEnclave.PATH, '/usr/bin');
+    assert.equal(cleanNonEnclave.DUCKDB_AGENT_MODE, '0');
+    assert.equal('OPENAI_API_KEY' in cleanNonEnclave, false);
+    assert.equal('AWS_SECRET_ACCESS_KEY' in cleanNonEnclave, false);
+    assert.equal('HTTP_PROXY' in cleanNonEnclave, false);
+    assert.equal('DATABASE_URL' in cleanNonEnclave, false);
   });
 });

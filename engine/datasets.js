@@ -55,12 +55,13 @@ const O_NOFOLLOW = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_
 const SAFE_DATASET_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 const SAFE_VERSION_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9._-]{0,62}[a-zA-Z0-9])?$/;
 const SHA256_HEX_RE = /^(?:sha256:)?([a-f0-9]{64})$/i;
-const REMOTE_URL_RE = /(?:^|[\s'"(=])(?:https?|s3|gs|gcs|az|abfs|abfss|hf|r2|ftp|ftps|sftp|httpfs):\/\//i;
+const REMOTE_URL_RE = /(?:^|[\s'"(=])(?:https?|s3a?|s3n|gs|gcs|az|abfs|abfss|hf|r2|ftp|ftps|sftp|httpfs|file|oss|cos|webdav|smb):\/\//i;
 const DRIVE_PREFIX_RE = /^[a-zA-Z]:/;
 const CONTROL_CHAR_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+const GLOB_METACHAR_RE = /[*?[\]]/;
 
 const DUCKDB_ENCLAVE_INIT_SQL =
-  'SET autoinstall_known_extensions=false; SET autoload_known_extensions=false; SET allow_community_extensions=false;';
+  'SET autoinstall_known_extensions=false; SET autoload_known_extensions=false; SET allow_community_extensions=false; SET allow_unsigned_extensions=false;';
 
 const DUCKDB_FORBIDDEN_EXTENSION_RE =
   /\b(?:install|load)\b/i;
@@ -70,6 +71,24 @@ const DUCKDB_FORBIDDEN_MUTATION_RE =
 
 const DUCKDB_REMOTE_EXTENSION_NAMES_RE =
   /\b(?:httpfs|aws|azure|iceberg|delta|postgres_scanner|mysql_scanner|sqlite_scanner|ducklake)\b/i;
+
+const DUCKDB_FORBIDDEN_FUNCTIONS_RE =
+  /\b(?:(?:pragma|duckdb)_[a-z0-9_]+|[a-z0-9_]+_scan|read_(?!parquet\b|json_auto\b)[a-z0-9_]+|st_read|sniff_csv|glob|getenv|current_setting|parquet_metadata|parquet_schema|parquet_file_metadata|parquet_kv_metadata|http_get|http_post|which_secret|concat|concat_ws|chr|ascii|format|printf|replace|regexp_replace|base64|from_base64|decode)\s*\(/i;
+
+const ALLOWED_CHILD_ENV_KEYS = Object.freeze([
+  'PATH',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TZ',
+  'TMPDIR',
+  'TMP',
+  'TEMP',
+  'SYSTEMROOT',
+  'COMSPEC',
+]);
+
+const ALLOWED_CHILD_ENV_SET = new Set(ALLOWED_CHILD_ENV_KEYS);
 
 const SCRUBBED_ENV_KEYS = Object.freeze([
   'NODE_OPTIONS',
@@ -442,10 +461,12 @@ function sanitizeDatasetText(value, maxLength = 240) {
   if (value === null || value === undefined) return '';
   let text = String(value).replace(CONTROL_CHAR_RE, ' ');
   text = scrubSensitiveText(text, { preserveNewlines: false });
-  // Also scrub OS temp paths (/var/folders/..., /tmp/...) if present in OS/fs error messages
-  text = text.replace(/(?:^|[\s"'(=:])(?:\/var\/folders\/|\/tmp\/)[^\s"'<>)]+/g, (m) =>
-    /^[\s"'(=:]/.test(m) ? `${m[0]}[REDACTED]` : '[REDACTED]'
+  // Scrub generic POSIX and Windows absolute filesystem paths if present in OS/CLI/DuckDB messages
+  text = text.replace(
+    /(?:^|[\s"'(=:])\/(?:opt|usr|etc|var|tmp|root|srv|mnt|media|Volumes|home|Users|private|github|runner|workspace)\/[^\s"'<>)]+/gi,
+    (m) => (/^[\s"'(=:]/.test(m) ? `${m[0]}[REDACTED]` : '[REDACTED]')
   );
+  text = text.replace(/\b[A-Za-z]:\\[^\s"'<>)]+/g, '[REDACTED]');
   text = text.replace(/\s+/g, ' ').trim();
   if (text.length > maxLength) {
     return `${sliceCodePointSafe(text, Math.max(0, maxLength - 3))}...`;
@@ -678,18 +699,13 @@ function resolveEnclaveContext(opts = {}) {
 }
 
 function scrubChildEnv(env = process.env, { enclave = false } = {}) {
+  void enclave; // Strict allowlist applies unconditionally (enclave and non-enclave)
   const source = env && typeof env === 'object' ? env : process.env;
-  const blocked = new Set(SCRUBBED_ENV_KEYS.map((k) => k.toUpperCase()));
-  if (enclave) {
-    for (const k of ENCLAVE_STRIPPED_ENV_KEYS) {
-      blocked.add(k.toUpperCase());
-    }
-  }
   const clean = {};
   for (const [key, val] of Object.entries(source)) {
     if (val === undefined || val === null) continue;
     const upper = key.toUpperCase();
-    if (blocked.has(upper) || upper.startsWith('DYLD_')) {
+    if (!ALLOWED_CHILD_ENV_SET.has(upper)) {
       continue;
     }
     clean[key] = String(val);
@@ -851,6 +867,14 @@ function validateRelativeBundlePath(rawRelPath, { enclaveMode = false } = {}) {
       error: 'Refusing absolute or malformed dataset bundle file path',
     };
   }
+  if (GLOB_METACHAR_RE.test(trimmed)) {
+    return {
+      ok: false,
+      status: 'security_error',
+      errorCode: 'UNSAFE_BUNDLE_PATH',
+      error: 'Refusing glob metacharacters in dataset bundle file path',
+    };
+  }
   const posixSegments = trimmed.replace(/\\/g, '/').split('/');
   if (posixSegments.some((seg) => seg === '' || seg === '.' || seg === '..')) {
     return {
@@ -917,7 +941,7 @@ function resolveDatasetsDir(opts = {}) {
 
 function extractPinnedFileEntries(currentObj, manifestObj, { enclaveMode = false } = {}) {
   const entries = [];
-  const seen = new Set();
+  const seen = new Map();
 
   const pushEntry = (rawPath, rawHash, rawFormat) => {
     const pathCheck = validateRelativeBundlePath(rawPath, { enclaveMode });
@@ -933,14 +957,23 @@ function extractPinnedFileEntries(currentObj, manifestObj, { enclaveMode = false
         error: `Dataset bundle file "${pathCheck.relPosix}" is missing a valid 64-hex SHA-256 checksum`,
       };
     }
-    if (!seen.has(pathCheck.relPosix)) {
-      seen.add(pathCheck.relPosix);
-      entries.push({
-        relPosix: pathCheck.relPosix,
-        expectedSha256,
-        format: detectFileFormat(pathCheck.relPosix, rawFormat),
-      });
+    if (seen.has(pathCheck.relPosix)) {
+      if (!sha256Matches(seen.get(pathCheck.relPosix), expectedSha256)) {
+        return {
+          ok: false,
+          status: 'corrupt_checksum',
+          errorCode: 'CONFLICTING_CHECKSUM',
+          error: `Conflicting SHA-256 checksum declarations for "${pathCheck.relPosix}"`,
+        };
+      }
+      return { ok: true };
     }
+    seen.set(pathCheck.relPosix, expectedSha256);
+    entries.push({
+      relPosix: pathCheck.relPosix,
+      expectedSha256,
+      format: detectFileFormat(pathCheck.relPosix, rawFormat),
+    });
     return { ok: true };
   };
 
@@ -1023,12 +1056,13 @@ function extractPinnedFileEntries(currentObj, manifestObj, { enclaveMode = false
     return { ok: true };
   };
 
+  // Inspect current.json (trust anchor) before manifest.json; conflicting hashes fail closed
+  const cRes = inspectContainer(currentObj);
+  if (!cRes.ok) return cRes;
   if (manifestObj) {
     const mRes = inspectContainer(manifestObj);
     if (!mRes.ok) return mRes;
   }
-  const cRes = inspectContainer(currentObj);
-  if (!cRes.ok) return cRes;
 
   if (entries.length === 0) {
     return {
@@ -1329,130 +1363,82 @@ function resolveDatasetBundle(datasetId, opts = {}) {
     };
   }
 
-  // 6. Read optional manifest.json inside versionDir (with optional manifestSha256 pinning)
+  // 6. Read optional manifest.json inside versionDir (only when declared/pinned or current.json has no direct file pins)
   let manifestObj = null;
-  const declaredManifestRel =
-    typeof currentObj.manifest === 'string' && currentObj.manifest.trim()
-      ? currentObj.manifest.trim()
-      : 'manifest.json';
+  const hasExplicitManifestField =
+    Object.prototype.hasOwnProperty.call(currentObj, 'manifest') && currentObj.manifest !== undefined;
+  const hasManifestShaField =
+    Object.prototype.hasOwnProperty.call(currentObj, 'manifestSha256') &&
+    currentObj.manifestSha256 !== undefined;
+  const hasManifestChecksumField =
+    Object.prototype.hasOwnProperty.call(currentObj, 'manifestChecksum') &&
+    currentObj.manifestChecksum !== undefined;
+  const hasManifestPin = hasManifestShaField || hasManifestChecksumField;
+  const currentPinsDirectFiles =
+    currentObj.files !== undefined ||
+    currentObj.artifacts !== undefined ||
+    currentObj.dataFile !== undefined ||
+    currentObj.file !== undefined ||
+    currentObj.path !== undefined;
 
-  const manifestPathCheck = validateRelativeBundlePath(declaredManifestRel, {
-    enclaveMode: enclaveCtx.enclaveMode,
-  });
-  if (!manifestPathCheck.ok) {
-    return {
-      ok: false,
-      datasetId: descriptor.id,
-      status: manifestPathCheck.status,
-      errorCode: manifestPathCheck.errorCode,
-      synced: false,
-      fallbackUsed: false,
-      source: null,
-      version,
-      enclaveMode: enclaveCtx.enclaveMode,
-      compartment: enclaveCtx.compartment,
-      syncHint: descriptor.syncHint,
-      error: manifestPathCheck.error,
-    };
-  }
-
-  const manifestAbsPath = path.join(versionDir, ...manifestPathCheck.relPosix.split('/'));
-  let manifestStat;
-  try {
-    manifestStat = assertNoSymlinksUnderRoot(manifestAbsPath, versionDir, 'dataset manifest.json');
-  } catch (err) {
-    return {
-      ok: false,
-      datasetId: descriptor.id,
-      status: 'security_error',
-      errorCode: 'SYMLINK_OR_TRAVERSAL_REJECTED',
-      synced: false,
-      fallbackUsed: false,
-      source: null,
-      version,
-      enclaveMode: enclaveCtx.enclaveMode,
-      compartment: enclaveCtx.compartment,
-      syncHint: descriptor.syncHint,
-      error: sanitizeDatasetText(err.message, 200),
-    };
-  }
-
-  const pinnedManifestHash = currentObj.manifestSha256 || currentObj.manifestChecksum;
-  if (pinnedManifestHash !== undefined && !manifestStat) {
-    return {
-      ok: false,
-      datasetId: descriptor.id,
-      status: 'corrupt_checksum',
-      errorCode: 'MANIFEST_MISSING',
-      synced: false,
-      fallbackUsed: false,
-      source: null,
-      version,
-      file: manifestPathCheck.relPosix,
-      enclaveMode: enclaveCtx.enclaveMode,
-      compartment: enclaveCtx.compartment,
-      syncHint: descriptor.syncHint,
-      error: 'Pinned manifest.json is missing',
-    };
-  }
-
-  if (manifestStat) {
-    try {
-      const { buffer: manifestBuf } = readBoundedBufferNoFollow(
-        manifestAbsPath,
-        MAX_MANIFEST_BYTES,
-        'dataset manifest.json'
-      );
-      if (pinnedManifestHash !== undefined) {
-        const expectedManifestSha = normalizeSha256Hex(pinnedManifestHash);
-        if (!expectedManifestSha) {
-          return {
-            ok: false,
-            datasetId: descriptor.id,
-            status: 'invalid_manifest',
-            errorCode: 'INVALID_MANIFEST_SHA256',
-            synced: false,
-            fallbackUsed: false,
-            source: null,
-            version,
-            enclaveMode: enclaveCtx.enclaveMode,
-            compartment: enclaveCtx.compartment,
-            syncHint: descriptor.syncHint,
-            error: 'Invalid manifestSha256 format in current.json',
-          };
-        }
-        const actualManifestSha = sha256Hex(manifestBuf);
-        if (!sha256Matches(expectedManifestSha, actualManifestSha)) {
-          return {
-            ok: false,
-            datasetId: descriptor.id,
-            status: 'corrupt_checksum',
-            errorCode: 'MANIFEST_CHECKSUM_MISMATCH',
-            synced: false,
-            fallbackUsed: false,
-            source: null,
-            version,
-            file: manifestPathCheck.relPosix,
-            expectedSha256: expectedManifestSha,
-            actualSha256: actualManifestSha,
-            enclaveMode: enclaveCtx.enclaveMode,
-            compartment: enclaveCtx.compartment,
-            syncHint: descriptor.syncHint,
-            error: 'SHA-256 checksum mismatch for dataset manifest.json',
-          };
-        }
-      }
-      const parsedManifest = JSON.parse(manifestBuf.toString('utf8'));
-      if (!isPlainObject(parsedManifest)) {
-        throw new Error('manifest.json must be a JSON object');
-      }
-      manifestObj = parsedManifest;
-    } catch (err) {
+  if (hasManifestPin) {
+    const rawManifestHash = hasManifestShaField ? currentObj.manifestSha256 : currentObj.manifestChecksum;
+    if (!normalizeSha256Hex(rawManifestHash)) {
       return {
         ok: false,
         datasetId: descriptor.id,
         status: 'invalid_manifest',
-        errorCode: 'INVALID_MANIFEST_JSON',
+        errorCode: 'INVALID_MANIFEST_SHA256',
+        synced: false,
+        fallbackUsed: false,
+        source: null,
+        version,
+        enclaveMode: enclaveCtx.enclaveMode,
+        compartment: enclaveCtx.compartment,
+        syncHint: descriptor.syncHint,
+        error: 'Invalid manifestSha256 format in current.json',
+      };
+    }
+  }
+
+  const shouldLoadManifest = hasExplicitManifestField || hasManifestPin || !currentPinsDirectFiles;
+  if (shouldLoadManifest) {
+    const declaredManifestRel = hasExplicitManifestField
+      ? typeof currentObj.manifest === 'string'
+        ? currentObj.manifest.trim()
+        : ''
+      : 'manifest.json';
+
+    const manifestPathCheck = validateRelativeBundlePath(declaredManifestRel, {
+      enclaveMode: enclaveCtx.enclaveMode,
+    });
+    if (!manifestPathCheck.ok) {
+      return {
+        ok: false,
+        datasetId: descriptor.id,
+        status: manifestPathCheck.status,
+        errorCode: manifestPathCheck.errorCode,
+        synced: false,
+        fallbackUsed: false,
+        source: null,
+        version,
+        enclaveMode: enclaveCtx.enclaveMode,
+        compartment: enclaveCtx.compartment,
+        syncHint: descriptor.syncHint,
+        error: manifestPathCheck.error,
+      };
+    }
+
+    const manifestAbsPath = path.join(versionDir, ...manifestPathCheck.relPosix.split('/'));
+    let manifestStat;
+    try {
+      manifestStat = assertNoSymlinksUnderRoot(manifestAbsPath, versionDir, 'dataset manifest.json');
+    } catch (err) {
+      return {
+        ok: false,
+        datasetId: descriptor.id,
+        status: 'security_error',
+        errorCode: 'SYMLINK_OR_TRAVERSAL_REJECTED',
         synced: false,
         fallbackUsed: false,
         source: null,
@@ -1462,6 +1448,98 @@ function resolveDatasetBundle(datasetId, opts = {}) {
         syncHint: descriptor.syncHint,
         error: sanitizeDatasetText(err.message, 200),
       };
+    }
+
+    const pinnedManifestHash = hasManifestShaField
+      ? currentObj.manifestSha256
+      : hasManifestChecksumField
+        ? currentObj.manifestChecksum
+        : undefined;
+    if (hasManifestPin && !manifestStat) {
+      return {
+        ok: false,
+        datasetId: descriptor.id,
+        status: 'corrupt_checksum',
+        errorCode: 'MANIFEST_MISSING',
+        synced: false,
+        fallbackUsed: false,
+        source: null,
+        version,
+        file: manifestPathCheck.relPosix,
+        enclaveMode: enclaveCtx.enclaveMode,
+        compartment: enclaveCtx.compartment,
+        syncHint: descriptor.syncHint,
+        error: 'Pinned manifest.json is missing',
+      };
+    }
+
+    if (manifestStat) {
+      try {
+        const { buffer: manifestBuf } = readBoundedBufferNoFollow(
+          manifestAbsPath,
+          MAX_MANIFEST_BYTES,
+          'dataset manifest.json'
+        );
+        if (hasManifestPin) {
+          const expectedManifestSha = normalizeSha256Hex(pinnedManifestHash);
+          if (!expectedManifestSha) {
+            return {
+              ok: false,
+              datasetId: descriptor.id,
+              status: 'invalid_manifest',
+              errorCode: 'INVALID_MANIFEST_SHA256',
+              synced: false,
+              fallbackUsed: false,
+              source: null,
+              version,
+              enclaveMode: enclaveCtx.enclaveMode,
+              compartment: enclaveCtx.compartment,
+              syncHint: descriptor.syncHint,
+              error: 'Invalid manifestSha256 format in current.json',
+            };
+          }
+          const actualManifestSha = sha256Hex(manifestBuf);
+          if (!sha256Matches(expectedManifestSha, actualManifestSha)) {
+            return {
+              ok: false,
+              datasetId: descriptor.id,
+              status: 'corrupt_checksum',
+              errorCode: 'MANIFEST_CHECKSUM_MISMATCH',
+              synced: false,
+              fallbackUsed: false,
+              source: null,
+              version,
+              file: manifestPathCheck.relPosix,
+              expectedSha256: expectedManifestSha,
+              actualSha256: actualManifestSha,
+              enclaveMode: enclaveCtx.enclaveMode,
+              compartment: enclaveCtx.compartment,
+              syncHint: descriptor.syncHint,
+              error: 'SHA-256 checksum mismatch for dataset manifest.json',
+            };
+          }
+        }
+        const parsedManifest = JSON.parse(manifestBuf.toString('utf8'));
+        if (!isPlainObject(parsedManifest)) {
+          throw new Error('manifest.json must be a JSON object');
+        }
+        manifestObj = parsedManifest;
+      } catch (err) {
+        return {
+          ok: false,
+          datasetId: descriptor.id,
+          status: 'invalid_manifest',
+          errorCode: 'INVALID_MANIFEST_JSON',
+          synced: false,
+          fallbackUsed: false,
+          source: null,
+          version,
+          enclaveMode: enclaveCtx.enclaveMode,
+          compartment: enclaveCtx.compartment,
+          syncHint: descriptor.syncHint,
+          error: sanitizeDatasetText(err.message, 200),
+        };
+      }
     }
   }
 
@@ -1639,41 +1717,86 @@ function resolveDatasetBundle(datasetId, opts = {}) {
 // ---------------------------------------------------------------------------
 
 /**
- * Replaces single-quoted SQL string literals ('...') with '' after verifying balanced quotes,
- * so SQL keyword/comment checks inspect SQL syntax without false-positiving on local file paths
- * (e.g. /tmp/data-set--1/file.jsonl) while remote URLs are still checked against the raw SQL.
+ * Tokenizes SQL string literals ('...') and double-quoted identifiers ("..."),
+ * rejecting unbalanced quotes, C-style escape strings (E'...'), dollar-quoted strings
+ * ($$...$$ / $tag$...$tag$), backticks, and unsafe characters inside double-quoted
+ * identifiers (', ;, $, \, `, --, /*, *\/). Double-quoted identifiers are unwrapped
+ * into plain tokens so quoted keywords/functions (e.g. "read_text", "INSTALL") cannot
+ * bypass downstream keyword/function denylists.
  */
 function stripSqlSingleQuotedLiterals(sql) {
   let out = '';
   let inSingle = false;
+  let inDouble = false;
+  let currentLiteral = '';
+  const literals = [];
+
   for (let i = 0; i < sql.length; i += 1) {
     const ch = sql[i];
     if (inSingle) {
       if (ch === '\'') {
         if (sql[i + 1] === '\'') {
+          currentLiteral += '\'';
           i += 1; // Escaped '' inside literal
           continue;
         }
         inSingle = false;
+        literals.push(currentLiteral);
+        currentLiteral = '';
         out += '\'';
+      } else {
+        currentLiteral += ch;
+      }
+    } else if (inDouble) {
+      if (ch === '"') {
+        if (sql[i + 1] === '"') {
+          return null; // Reject escaped quotes inside identifiers
+        }
+        inDouble = false;
+        out += ' ';
+      } else if (
+        ch === '\'' ||
+        ch === ';' ||
+        ch === '$' ||
+        ch === '\\' ||
+        ch === '`' ||
+        (ch === '-' && sql[i + 1] === '-') ||
+        (ch === '/' && sql[i + 1] === '*') ||
+        (ch === '*' && sql[i + 1] === '/')
+      ) {
+        return null; // Reject quote/comment/statement-smuggling inside double-quoted identifier
+      } else {
+        out += ch;
       }
     } else if (ch === '\'') {
+      // Reject PostgreSQL/DuckDB C-style escape string literals (E'...' / e'...')
+      if (/(?:^|[^a-zA-Z0-9_])[eE]$/.test(out)) {
+        return null;
+      }
       inSingle = true;
+      currentLiteral = '';
       out += '\'';
+    } else if (ch === '"') {
+      inDouble = true;
+      out += ' ';
+    } else if (ch === '$' || ch === '`') {
+      // Reject dollar-quoted strings ($$...$$ / $tag$...$tag$), parameters, and backticks
+      return null;
     } else {
       out += ch;
     }
   }
-  if (inSingle) {
-    return null; // Unbalanced single quote
+  if (inSingle || inDouble) {
+    return null; // Unbalanced quote
   }
-  return out;
+  return { stripped: out, literals };
 }
 
 /**
  * Validates that a DuckDB SQL statement is strictly read-only and enclave-safe.
  * Always rejects INSTALL, LOAD, mutating DDL/DML, multi-statement chaining,
- * remote URLs, and remote extension names.
+ * remote URLs, remote extension names, arbitrary local file/metadata/env functions,
+ * string-concatenation URL obfuscation, and unsafe quoting constructs.
  */
 function validateDuckDbSql(sql, { enclave = false } = {}) {
   if (typeof sql !== 'string' || !sql.trim()) {
@@ -1706,22 +1829,31 @@ function validateDuckDbSql(sql, { enclave = false } = {}) {
 
   // Strip trailing single semicolon only
   const normalized = raw.replace(/;\s*$/, '');
-  const stripped = stripSqlSingleQuotedLiterals(normalized);
-  if (stripped === null) {
+  const tokenized = stripSqlSingleQuotedLiterals(normalized);
+  if (tokenized === null) {
     return {
       ok: false,
       status: enclave ? 'enclave_violation' : 'security_error',
       errorCode: 'UNSAFE_SQL_SYNTAX',
-      error: 'Unbalanced SQL string literal rejected',
+      error: 'Unsafe or unbalanced SQL quoting construct rejected',
     };
   }
+  const { stripped, literals } = tokenized;
 
-  if (stripped.includes(';') || stripped.includes('--') || stripped.includes('/*') || stripped.includes('*/')) {
+  if (
+    stripped.includes(';') ||
+    stripped.includes('--') ||
+    stripped.includes('/*') ||
+    stripped.includes('*/') ||
+    stripped.includes('||') ||
+    /''\s+''/.test(stripped) ||
+    /\b(?:from|join)\s*\(*\s*''/i.test(stripped)
+  ) {
     return {
       ok: false,
       status: enclave ? 'enclave_violation' : 'security_error',
       errorCode: 'UNSAFE_SQL_SYNTAX',
-      error: 'Multi-statement SQL and inline SQL comments are forbidden',
+      error: 'Multi-statement SQL, comments, replacement scans, and string concatenation are forbidden',
     };
   }
 
@@ -1741,6 +1873,42 @@ function validateDuckDbSql(sql, { enclave = false } = {}) {
       errorCode: enclave ? 'ENCLAVE_REMOTE_SQL_BLOCKED' : 'REMOTE_URL_FORBIDDEN',
       error: 'Remote DuckDB extensions are strictly forbidden',
     };
+  }
+
+  if (DUCKDB_FORBIDDEN_FUNCTIONS_RE.test(stripped)) {
+    return {
+      ok: false,
+      status: enclave ? 'enclave_violation' : 'security_error',
+      errorCode: enclave ? 'ENCLAVE_FUNCTION_BLOCKED' : 'FORBIDDEN_DUCKDB_FUNCTION',
+      error: 'Arbitrary file, environment, metadata, and string-obfuscation DuckDB functions are forbidden',
+    };
+  }
+
+  // Ensure read_parquet / read_json_auto only receive a single literal path without glob metacharacters
+  const readerCallRe = /\bread_(?:parquet|json_auto)\s*\(/gi;
+  let readerMatch;
+  while ((readerMatch = readerCallRe.exec(stripped)) !== null) {
+    const rest = stripped.slice(readerMatch.index);
+    if (!/^read_(?:parquet|json_auto)\s*\(\s*''\s*\)/i.test(rest)) {
+      return {
+        ok: false,
+        status: enclave ? 'enclave_violation' : 'security_error',
+        errorCode: 'UNSAFE_SQL_SYNTAX',
+        error: 'DuckDB dataset reader must take a single single-quoted literal path',
+      };
+    }
+  }
+  if (/\bread_(?:parquet|json_auto)\s*\(/i.test(stripped)) {
+    for (const lit of literals) {
+      if (GLOB_METACHAR_RE.test(lit)) {
+        return {
+          ok: false,
+          status: enclave ? 'enclave_violation' : 'security_error',
+          errorCode: 'UNSAFE_DUCKDB_PATH',
+          error: 'Glob metacharacters are forbidden in DuckDB dataset reader paths',
+        };
+      }
+    }
   }
 
   if (DUCKDB_FORBIDDEN_MUTATION_RE.test(stripped)) {
@@ -1964,6 +2132,15 @@ function loadBundleRecords(bundle, opts = {}) {
       };
     }
 
+    if (GLOB_METACHAR_RE.test(internal.primaryAbsPath)) {
+      return {
+        ok: false,
+        status: 'security_error',
+        errorCode: 'UNSAFE_DUCKDB_PATH',
+        error: 'Refusing DuckDB path containing glob metacharacters',
+      };
+    }
+
     const readerFn = format === 'parquet' ? 'read_parquet' : 'read_json_auto';
     const safePathLiteral = escapeSqlSingleQuoted(internal.primaryAbsPath);
     const scanSql = `SELECT * FROM ${readerFn}('${safePathLiteral}') LIMIT ${DUCKDB_MAX_SCAN_ROWS}`;
@@ -2157,7 +2334,7 @@ function normalizeNaicsSicRecord(rec) {
 function buildErrorEnvelope(datasetId, errObj, enclaveCtx, maxBytes) {
   const payload = {
     ok: false,
-    datasetId: datasetId || null,
+    datasetId: datasetId ? sanitizeDatasetText(datasetId, 64) : null,
     status: errObj.status || 'error',
     errorCode: errObj.errorCode || 'DATASET_ERROR',
     synced: false,
@@ -2596,6 +2773,7 @@ module.exports = {
   MAX_MANIFEST_BYTES,
   MAX_DATASET_FILE_BYTES,
   MAX_FALLBACK_BYTES,
+  ALLOWED_CHILD_ENV_KEYS,
   SCRUBBED_ENV_KEYS,
   ENCLAVE_STRIPPED_ENV_KEYS,
   DUCKDB_ENCLAVE_INIT_SQL,

@@ -2683,6 +2683,13 @@ function exportProposal(input = {}, options = {}) {
   }
 
   const icpRes = scoreIcp(icpInput, Object.assign({}, options, { evidence }));
+  if (!icpRes || icpRes.ok === false) {
+    return Object.assign(
+      {},
+      icpRes || { ok: false, status: 'error', error: 'ICP scoring failed' },
+      { command: 'export-proposal' }
+    );
+  }
   const tcoRes = calcTco(data, Object.assign({}, options, { evidence }));
   const doc = buildProposalDocument(data, evidence, icpRes, tcoRes, enclaveMode);
 

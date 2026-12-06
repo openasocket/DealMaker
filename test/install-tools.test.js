@@ -1,0 +1,572 @@
+'use strict';
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const installer = require('../scripts/install-tools');
+
+const REPO_ROOT = path.resolve(__dirname, '..');
+const INSTALLER_PATH = path.join(REPO_ROOT, 'scripts', 'install-tools.js');
+const PACKAGE_JSON_PATH = path.join(REPO_ROOT, 'package.json');
+
+function makeSandbox(t) {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dealmaker-install-tools-')));
+  const homeDir = path.join(base, 'home');
+  const emptyBin = path.join(base, 'empty-bin');
+  fs.mkdirSync(homeDir, { recursive: true });
+  fs.mkdirSync(emptyBin, { recursive: true });
+
+  const sandbox = {
+    base,
+    homeDir,
+    emptyBin,
+    env: {
+      PATH: emptyBin,
+      HOME: homeDir,
+      USERPROFILE: homeDir,
+    },
+    cleanup() {
+      fs.rmSync(base, { recursive: true, force: true });
+    },
+  };
+  if (t && typeof t.after === 'function') {
+    t.after(() => sandbox.cleanup());
+  }
+  return sandbox;
+}
+
+function runInstallerCli(args, { env, cwd } = {}) {
+  const res = spawnSync(process.execPath, [INSTALLER_PATH, ...args], {
+    cwd: cwd || REPO_ROOT,
+    env: env || { PATH: process.env.PATH || '', HOME: os.tmpdir() },
+    encoding: 'utf8',
+    timeout: 15000,
+    shell: false,
+  });
+  return {
+    status: res.status,
+    stdout: res.stdout || '',
+    stderr: res.stderr || '',
+    error: res.error || null,
+  };
+}
+
+describe('DealMaker Cross-Platform Local CLI Installer (scripts/install-tools.js)', () => {
+  describe('1. CLI modes (--check, --list, --dry-run) across categories, --tools, and --no-sudo without mutating spawns', () => {
+    it('supports --check --json, --list --json, and --dry-run --json across categories, --tools jq,typst, and --no-sudo via CLI', (t) => {
+      const sb = makeSandbox(t);
+
+      const cases = [
+        {
+          args: ['--check', '--json'],
+          expectedMode: 'check',
+          expectedIds: ['jq', 'duckdb', 'pandoc', 'typst'],
+          noSudo: false,
+        },
+        {
+          args: ['--list', '--json'],
+          expectedMode: 'list',
+          expectedIds: ['jq', 'duckdb', 'pandoc', 'typst'],
+          noSudo: false,
+        },
+        {
+          args: ['--dry-run', '--category', 'data', '--json'],
+          expectedMode: 'dry-run',
+          expectedIds: ['jq', 'duckdb'],
+          noSudo: false,
+        },
+        {
+          args: ['--dry-run', '--category', 'export', '--json'],
+          expectedMode: 'dry-run',
+          expectedIds: ['pandoc', 'typst'],
+          noSudo: false,
+        },
+        {
+          args: ['--dry-run', '--category', 'all', '--json'],
+          expectedMode: 'dry-run',
+          expectedIds: ['jq', 'duckdb', 'pandoc', 'typst'],
+          noSudo: false,
+        },
+        {
+          args: ['--dry-run', '--tools', 'jq,typst', '--no-sudo', '--json'],
+          expectedMode: 'dry-run',
+          expectedIds: ['jq', 'typst'],
+          noSudo: true,
+        },
+        {
+          args: ['--check', '--tools=jq,typst', '--no-sudo', '--json'],
+          expectedMode: 'check',
+          expectedIds: ['jq', 'typst'],
+          noSudo: true,
+        },
+      ];
+
+      for (const tc of cases) {
+        const res = runInstallerCli(tc.args, { env: sb.env, cwd: REPO_ROOT });
+        assert.equal(res.status, 0, `Expected exit 0 for ${tc.args.join(' ')}, stderr: ${res.stderr}`);
+        assert.ok(
+          Buffer.byteLength(res.stdout, 'utf8') <= installer.MAX_JSON_REPORT_BYTES,
+          `JSON output exceeded ${installer.MAX_JSON_REPORT_BYTES} bytes`
+        );
+        // Never leak sandbox/host local paths into JSON report
+        assert.equal(res.stdout.includes(sb.base), false, 'JSON report must not leak local paths');
+
+        const json = JSON.parse(res.stdout);
+        assert.equal(json.ok, true);
+        assert.equal(json.mode, tc.expectedMode);
+        assert.equal(json.dryRun, true);
+        assert.equal(json.noSudo, tc.noSudo);
+        assert.deepEqual(
+          json.results.map((r) => r.id),
+          tc.expectedIds,
+          `Unexpected tool selection for ${tc.args.join(' ')}`
+        );
+        assert.equal(json.summary.total, tc.expectedIds.length);
+      }
+    });
+
+    it('never invokes spawnFn in --check, --list, --dry-run, or --enclave modes', () => {
+      let spawnCount = 0;
+      const forbiddenSpawn = () => {
+        spawnCount += 1;
+        throw new Error('spawnFn must not be called in non-mutating or enclave modes');
+      };
+
+      const baseOpts = {
+        platform: 'darwin',
+        managers: { brew: '/opt/homebrew/bin/brew', cargo: '/opt/cargo/bin/cargo' },
+        installedTools: {},
+        spawnFn: forbiddenSpawn,
+      };
+
+      for (const mode of ['check', 'list', 'dry-run']) {
+        const report = installer.runInstaller({ ...baseOpts, mode });
+        assert.equal(report.ok, true);
+        assert.equal(report.exitCode, 0);
+        assert.equal(report.dryRun, true);
+        assert.equal(report.results.length, 4);
+        if (mode === 'dry-run') {
+          assert.equal(report.summary.wouldInstall, 4);
+          assert.ok(report.results.every((r) => r.status === 'would-install'));
+        }
+      }
+
+      // Enclave mode refuses remote installation even with dryRun: false
+      const enclaveReport = installer.runInstaller({
+        ...baseOpts,
+        mode: 'install',
+        dryRun: false,
+        enclave: true,
+      });
+      assert.equal(enclaveReport.ok, true);
+      assert.equal(enclaveReport.enclave, true);
+      assert.equal(enclaveReport.summary.enclaveOfflineOnly, 4);
+      assert.ok(enclaveReport.results.every((r) => r.status === 'enclave-offline-check-only'));
+
+      assert.equal(spawnCount, 0, 'spawnFn must never have been invoked');
+    });
+
+    it('invokes spawnFn with shell: false, strict argv arrays, and scrubbed env during install mode', () => {
+      const calls = [];
+      const mockSpawn = (bin, args, opts) => {
+        calls.push({ bin, args, opts });
+        return { status: 0, stdout: 'installed', stderr: '' };
+      };
+
+      const poisonedEnv = {
+        PATH: '/opt/homebrew/bin:/usr/bin',
+        HOME: '/tmp/dealmaker-test-home',
+        NODE_OPTIONS: '--require=/tmp/evil.js',
+        LD_PRELOAD: '/tmp/evil.so',
+        DYLD_INSERT_LIBRARIES: '/tmp/evil.dylib',
+        BASH_ENV: '/tmp/evil.sh',
+        GIT_SSH_COMMAND: 'evil-ssh',
+      };
+
+      const report = installer.runInstaller({
+        mode: 'install',
+        dryRun: false,
+        platform: 'darwin',
+        tools: ['jq', 'typst'],
+        managers: { brew: '/opt/homebrew/bin/brew' },
+        installedTools: { jq: '/opt/homebrew/bin/jq' },
+        env: poisonedEnv,
+        spawnFn: mockSpawn,
+      });
+
+      assert.equal(report.ok, true);
+      assert.equal(report.exitCode, 0);
+      assert.equal(report.summary.alreadyInstalled, 1);
+      assert.equal(report.summary.installed, 1);
+      assert.equal(calls.length, 1);
+
+      const call = calls[0];
+      assert.equal(call.bin, '/opt/homebrew/bin/brew');
+      assert.deepEqual(call.args, ['install', 'typst']);
+      assert.strictEqual(call.opts.shell, false, 'spawnFn must always receive shell: false');
+      assert.equal(call.opts.env.NODE_OPTIONS, undefined);
+      assert.equal(call.opts.env.LD_PRELOAD, undefined);
+      assert.equal(call.opts.env.DYLD_INSERT_LIBRARIES, undefined);
+      assert.equal(call.opts.env.BASH_ENV, undefined);
+      assert.equal(call.opts.env.GIT_SSH_COMMAND, undefined);
+      assert.equal(call.opts.env.PATH, poisonedEnv.PATH);
+    });
+  });
+
+  describe('2. Fail-closed exit code 2 on unknown tool, unknown category, or malformed flags', () => {
+    it('exits with code 2 on unknown tool, unknown category, unknown flag, bad platform, and missing values', (t) => {
+      const sb = makeSandbox(t);
+      const invalidInvocations = [
+        ['--tools', 'nonexistent-tool', '--json'],
+        ['--tools=jq,bogus', '--json'],
+        ['--category', 'invalid-cat', '--json'],
+        ['--category=unknown', '--json'],
+        ['--unknown-option', '--json'],
+        ['--platform', 'solaris', '--json'],
+        ['--tools'],
+        ['--category'],
+        ['--platform'],
+      ];
+
+      for (const args of invalidInvocations) {
+        const res = runInstallerCli(args, { env: sb.env });
+        assert.equal(res.status, 2, `Expected exit code 2 for ${args.join(' ')}, got ${res.status}`);
+        if (args.includes('--json')) {
+          const errJson = JSON.parse(res.stderr);
+          assert.equal(errJson.ok, false);
+          assert.equal(errJson.exitCode, 2);
+        }
+      }
+    });
+
+    it('parseArgs throws INVALID_USAGE with exitCode 2 for unknown tools and categories', () => {
+      assert.throws(
+        () => installer.parseArgs(['--tools', 'nmap']),
+        (err) => err && err.code === 'INVALID_USAGE' && err.exitCode === 2
+      );
+      assert.throws(
+        () => installer.parseArgs(['--category', 'security']),
+        (err) => err && err.code === 'INVALID_USAGE' && err.exitCode === 2
+      );
+    });
+  });
+
+  describe('3. scrubChildEnv strips loader, shell, git hijack keys, and all DYLD_* keys', () => {
+    it('strips all required hazardous keys plus arbitrary DYLD_* and mixed-case variants while preserving benign env', () => {
+      const inputEnv = {
+        PATH: '/usr/local/bin:/usr/bin',
+        HOME: '/tmp/home',
+        LANG: 'en_US.UTF-8',
+        TERM: 'xterm-256color',
+        NODE_OPTIONS: '--inspect=0.0.0.0:9229',
+        LD_PRELOAD: '/evil/lib.so',
+        LD_LIBRARY_PATH: '/evil/lib',
+        DYLD_INSERT_LIBRARIES: '/evil/lib.dylib',
+        DYLD_LIBRARY_PATH: '/evil/lib',
+        DYLD_FALLBACK_LIBRARY_PATH: '/evil/fallback',
+        DYLD_FRAMEWORK_PATH: '/evil/frameworks',
+        DYLD_PRINT_LIBRARIES: '1',
+        BASH_ENV: '/evil/bash_env.sh',
+        ENV: '/evil/sh_env.sh',
+        PROMPT_COMMAND: 'id',
+        GIT_SSH_COMMAND: 'ssh -o ProxyCommand=evil',
+        GIT_EXEC_PATH: '/evil/git',
+        // Mixed/lowercase variants
+        node_options: '--require=/evil.js',
+        ld_preload: '/evil/lower.so',
+        dyld_custom_override: '/evil/custom',
+        prompt_command: 'whoami',
+      };
+
+      const snapshot = { ...inputEnv };
+      const cleaned = installer.scrubChildEnv(inputEnv);
+
+      // Must not mutate input object
+      assert.deepEqual(inputEnv, snapshot);
+
+      const mustBeStripped = [
+        'NODE_OPTIONS',
+        'LD_PRELOAD',
+        'LD_LIBRARY_PATH',
+        'DYLD_INSERT_LIBRARIES',
+        'DYLD_LIBRARY_PATH',
+        'DYLD_FALLBACK_LIBRARY_PATH',
+        'DYLD_FRAMEWORK_PATH',
+        'DYLD_PRINT_LIBRARIES',
+        'BASH_ENV',
+        'ENV',
+        'PROMPT_COMMAND',
+        'GIT_SSH_COMMAND',
+        'GIT_EXEC_PATH',
+        'node_options',
+        'ld_preload',
+        'dyld_custom_override',
+        'prompt_command',
+      ];
+      for (const k of mustBeStripped) {
+        assert.equal(Object.prototype.hasOwnProperty.call(cleaned, k), false, `Expected "${k}" to be stripped`);
+      }
+
+      // Benign keys preserved
+      assert.equal(cleaned.PATH, inputEnv.PATH);
+      assert.equal(cleaned.HOME, inputEnv.HOME);
+      assert.equal(cleaned.LANG, inputEnv.LANG);
+      assert.equal(cleaned.TERM, inputEnv.TERM);
+    });
+  });
+
+  describe('4. Cross-platform plan resolution (darwin, linux, win32) & --no-sudo non-root fallback', () => {
+    it('darwin: selects brew (non-root) for all 4 tools and falls back to cargo for typst when brew is absent', () => {
+      const planBrew = installer.resolveInstallPlan({
+        platform: 'darwin',
+        managers: { brew: '/opt/homebrew/bin/brew' },
+        installedTools: {},
+      });
+      assert.equal(planBrew.platform, 'darwin');
+      assert.equal(planBrew.toInstall, 4);
+      for (const item of planBrew.items) {
+        assert.equal(item.action, 'install');
+        assert.equal(item.manager, 'brew');
+        assert.equal(item.binary, '/opt/homebrew/bin/brew');
+        assert.deepEqual(item.args, ['install', item.id]);
+        assert.equal(item.needsRoot, false);
+        assert.equal(item.usesSudo, false);
+      }
+
+      const planCargoOnly = installer.resolveInstallPlan({
+        platform: 'darwin',
+        tools: ['typst', 'jq'],
+        managers: { cargo: '/opt/cargo/bin/cargo' },
+        installedTools: {},
+      });
+      const byId = Object.fromEntries(planCargoOnly.items.map((i) => [i.id, i]));
+      assert.equal(byId.typst.action, 'install');
+      assert.equal(byId.typst.manager, 'cargo');
+      assert.deepEqual(byId.typst.args, ['install', '--locked', 'typst-cli']);
+      assert.equal(byId.jq.action, 'manual-required');
+    });
+
+    it('linux: uses sudo with apt/pacman when allowed, and skips root managers in favor of brew/cargo or manual under --no-sudo', () => {
+      const linuxManagers = {
+        apt: '/usr/bin/apt-get',
+        pacman: '/usr/bin/pacman',
+        brew: '/opt/linuxbrew/bin/brew',
+        cargo: '/opt/cargo/bin/cargo',
+        sudo: '/usr/bin/sudo',
+      };
+
+      // Default non-root Linux uses sudo + apt-get for jq/duckdb/pandoc and sudo + pacman for typst
+      const planDefault = installer.resolveInstallPlan({
+        platform: 'linux',
+        managers: linuxManagers,
+        installedTools: {},
+        noSudo: false,
+        isRoot: false,
+      });
+      const defById = Object.fromEntries(planDefault.items.map((i) => [i.id, i]));
+      assert.equal(defById.jq.manager, 'apt');
+      assert.equal(defById.jq.usesSudo, true);
+      assert.equal(defById.jq.needsRoot, true);
+      assert.equal(defById.jq.binary, '/usr/bin/sudo');
+      assert.deepEqual(defById.jq.args, ['/usr/bin/apt-get', 'install', '-y', 'jq']);
+      assert.equal(defById.typst.manager, 'pacman');
+      assert.equal(defById.typst.usesSudo, true);
+
+      // Under --no-sudo, skips apt/dnf/pacman and picks user-space brew (needsRoot: false, usesSudo: false)
+      const planNoSudo = installer.resolveInstallPlan({
+        platform: 'linux',
+        managers: linuxManagers,
+        installedTools: {},
+        noSudo: true,
+        isRoot: false,
+      });
+      assert.equal(planNoSudo.noSudo, true);
+      for (const item of planNoSudo.items) {
+        assert.equal(item.action, 'install');
+        assert.equal(item.manager, 'brew');
+        assert.equal(item.needsRoot, false);
+        assert.equal(item.usesSudo, false);
+      }
+
+      // Under --no-sudo with only apt + sudo + cargo (no brew): typst uses cargo, others require manual install
+      const planNoSudoNoBrew = installer.resolveInstallPlan({
+        platform: 'linux',
+        managers: { apt: '/usr/bin/apt-get', sudo: '/usr/bin/sudo', cargo: '/opt/cargo/bin/cargo' },
+        installedTools: {},
+        noSudo: true,
+        isRoot: false,
+      });
+      const nbById = Object.fromEntries(planNoSudoNoBrew.items.map((i) => [i.id, i]));
+      assert.equal(nbById.typst.action, 'install');
+      assert.equal(nbById.typst.manager, 'cargo');
+      assert.equal(nbById.typst.usesSudo, false);
+      assert.equal(nbById.jq.action, 'manual-required');
+      assert.equal(nbById.duckdb.action, 'manual-required');
+      assert.equal(nbById.pandoc.action, 'manual-required');
+
+      // When running as root (isRoot: true, noSudo: false), invokes apt-get directly without sudo
+      const planRoot = installer.resolveInstallPlan({
+        platform: 'linux',
+        tools: ['jq'],
+        managers: { apt: '/usr/bin/apt-get' },
+        installedTools: {},
+        noSudo: false,
+        isRoot: true,
+      });
+      assert.equal(planRoot.items[0].binary, '/usr/bin/apt-get');
+      assert.equal(planRoot.items[0].usesSudo, false);
+      assert.equal(planRoot.items[0].needsRoot, true);
+    });
+
+    it('win32: prefers winget/scoop (non-root) and skips choco (needsRoot: true) under --no-sudo', () => {
+      const planWinget = installer.resolveInstallPlan({
+        platform: 'win32',
+        managers: {
+          winget: 'C:\\Windows\\System32\\winget.exe',
+          scoop: 'C:\\Tools\\scoop\\shims\\scoop.cmd',
+          choco: 'C:\\ProgramData\\chocolatey\\bin\\choco.exe',
+        },
+        installedTools: {},
+        noSudo: true,
+      });
+      assert.equal(planWinget.platform, 'win32');
+      assert.equal(planWinget.toInstall, 4);
+      for (const item of planWinget.items) {
+        assert.equal(item.manager, 'winget');
+        assert.equal(item.needsRoot, false);
+        assert.equal(item.usesSudo, false);
+      }
+
+      // Only scoop + choco: selects scoop (non-root)
+      const planScoop = installer.resolveInstallPlan({
+        platform: 'win32',
+        tools: ['jq', 'pandoc'],
+        managers: {
+          scoop: 'C:\\Tools\\scoop\\shims\\scoop.cmd',
+          choco: 'C:\\ProgramData\\chocolatey\\bin\\choco.exe',
+        },
+        installedTools: {},
+        noSudo: true,
+      });
+      assert.ok(planScoop.items.every((i) => i.manager === 'scoop' && !i.needsRoot));
+
+      // Only choco + cargo: default uses choco, --no-sudo skips choco (uses cargo for typst, manual for jq)
+      const planChocoOnly = installer.resolveInstallPlan({
+        platform: 'win32',
+        tools: ['jq', 'typst'],
+        managers: {
+          choco: 'C:\\ProgramData\\chocolatey\\bin\\choco.exe',
+          cargo: 'C:\\Tools\\cargo\\bin\\cargo.exe',
+        },
+        installedTools: {},
+        noSudo: false,
+      });
+      assert.equal(planChocoOnly.items[0].manager, 'choco');
+      assert.equal(planChocoOnly.items[0].needsRoot, true);
+
+      const planChocoNoSudo = installer.resolveInstallPlan({
+        platform: 'win32',
+        tools: ['jq', 'typst'],
+        managers: {
+          choco: 'C:\\ProgramData\\chocolatey\\bin\\choco.exe',
+          cargo: 'C:\\Tools\\cargo\\bin\\cargo.exe',
+        },
+        installedTools: {},
+        noSudo: true,
+      });
+      const winById = Object.fromEntries(planChocoNoSudo.items.map((i) => [i.id, i]));
+      assert.equal(winById.jq.action, 'manual-required');
+      assert.equal(winById.typst.action, 'install');
+      assert.equal(winById.typst.manager, 'cargo');
+      assert.equal(winById.typst.needsRoot, false);
+    });
+
+    it('resolveWindowsSafeInvocation routes .cmd shims with sibling .ps1 through pwsh/powershell without shell: true', () => {
+      const inv = installer.resolveWindowsSafeInvocation(
+        'C:\\Tools\\scoop\\shims\\scoop.cmd',
+        ['install', 'jq'],
+        {},
+        {
+          platform: 'win32',
+          existsSync: (p) => p === 'C:\\Tools\\scoop\\shims\\scoop.ps1',
+          findBinary: (bin) => (bin === 'pwsh' ? 'C:\\Program Files\\PowerShell\\7\\pwsh.exe' : null),
+        }
+      );
+      assert.equal(inv.binary, 'C:\\Program Files\\PowerShell\\7\\pwsh.exe');
+      assert.deepEqual(inv.args, [
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        'C:\\Tools\\scoop\\shims\\scoop.ps1',
+        'install',
+        'jq',
+      ]);
+    });
+  });
+
+  describe('5. Static security audit of scripts/install-tools.js & package.json wiring', () => {
+    it('contains zero shell: true, zero exec/execSync, zero curl|sh or wget|sh patterns, and enforces TinFoil invariants', () => {
+      const src = fs.readFileSync(INSTALLER_PATH, 'utf8');
+
+      // Zero shell: true or shell: '<shell>'
+      assert.equal(/\bshell\s*:\s*true\b/i.test(src), false, 'scripts/install-tools.js must never use shell: true');
+      assert.equal(/\bshell\s*:\s*['"`]/i.test(src), false, 'scripts/install-tools.js must never pass a shell string');
+
+      // Zero exec / execSync usage
+      assert.equal(/\bexecSync\s*\(/.test(src), false, 'scripts/install-tools.js must never call execSync');
+      assert.equal(/(?<![A-Za-z0-9_.])\bexec\s*\(/.test(src), false, 'scripts/install-tools.js must never call child_process.exec');
+
+      // Zero curl | sh / wget | sh / piped remote shell installer patterns
+      assert.equal(/\bcurl\b[^\n]*\|\s*(?:ba|z|da|a)?sh\b/i.test(src), false, 'Must contain zero curl | sh patterns');
+      assert.equal(/\bwget\b[^\n]*\|\s*(?:ba|z|da|a)?sh\b/i.test(src), false, 'Must contain zero wget | sh patterns');
+      assert.equal(/\bInvoke-Expression\b|\biex\s*\(/i.test(src), false, 'Must contain zero PowerShell iex patterns');
+
+      // Explicitly enforces shell: false
+      assert.match(src, /\bshell\s*:\s*false\b/, 'scripts/install-tools.js must explicitly pass shell: false');
+
+      // Headless Chrome / CDP PDF preview flags require mock keychain & basic password store
+      assert.ok(
+        installer.HEADLESS_CHROME_PDF_FLAGS.includes('--use-mock-keychain'),
+        'HEADLESS_CHROME_PDF_FLAGS must include --use-mock-keychain'
+      );
+      assert.ok(
+        installer.HEADLESS_CHROME_PDF_FLAGS.includes('--password-store=basic'),
+        'HEADLESS_CHROME_PDF_FLAGS must include --password-store=basic'
+      );
+
+      // Every install recipe must use strict argv arrays with zero shell metacharacters
+      const SHELL_META_RE = /[|;&`<>]|\$\(/;
+      for (const [toolId, recipe] of Object.entries(installer.TOOL_INSTALL_RECIPES)) {
+        for (const plat of ['darwin', 'linux', 'win32']) {
+          const strategies = recipe[plat];
+          assert.ok(Array.isArray(strategies) && strategies.length > 0, `${toolId}.${plat} must define strategies`);
+          for (const strat of strategies) {
+            assert.ok(
+              Object.prototype.hasOwnProperty.call(installer.PACKAGE_MANAGER_BINARIES, strat.manager),
+              `Unknown manager "${strat.manager}" in ${toolId}.${plat}`
+            );
+            assert.ok(Array.isArray(strat.args) && strat.args.length > 0, `${toolId}.${plat}.${strat.manager} must use argv array`);
+            for (const arg of strat.args) {
+              assert.equal(typeof arg, 'string');
+              assert.equal(SHELL_META_RE.test(arg), false, `Shell metacharacter found in ${toolId}.${plat} arg: ${arg}`);
+            }
+          }
+        }
+      }
+    });
+
+    it('package.json exposes check-tools and install-tools scripts and ships connectors/, engine/, and scripts/install-tools.js', () => {
+      const pkg = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8'));
+      assert.equal(pkg.scripts['check-tools'], 'node scripts/install-tools.js --check');
+      assert.equal(pkg.scripts['install-tools'], 'node scripts/install-tools.js');
+      assert.ok(pkg.files.includes('connectors/'));
+      assert.ok(pkg.files.includes('engine/'));
+      assert.ok(pkg.files.includes('scripts/install-tools.js'));
+    });
+  });
+});

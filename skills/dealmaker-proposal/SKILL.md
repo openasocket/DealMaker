@@ -71,6 +71,12 @@ Options:
 
 - **Hard Pause Before Delivery:** Every proposal, quote, or MAP defaults to **`Draft-Only`** (`external_send=pending-confirm`). Emit `[DEALMAKER-DEAL]` with pre-flight statuses and **stop for explicit human `ExternalMessage` confirmation** before sending externally.
 
+## On-Demand Local Tooling
+
+- **TCO & Pilot ROI:** Run `node engine/deal-engine.js calc-tco --input-json '<terms>' --json` (`<= 8 KiB` stdout) for payback math, `MeasureUp` margin/discount floor checks, and shipped-scope verification.
+- **Questionnaire Autofill & Offline Datasets:** Run `node engine/deal-engine.js autofill-questionnaire --framework <sig-lite|csa-caiq|hecvat> --json` backed by offline `compliance-rubrics` and `csa-caiq-sig-lite` datasets (`INV-DC-10` locked).
+- **Local Draft Export:** Run `node engine/deal-engine.js export-proposal --input-json '<proposal>' --format <md|json|both> --json` to write full Dual Adaptive drafts to `.local/` while keeping stdout `<= 8 KiB` and `Draft-Only`.
+
 ## 6. Output Format
 
 ```text

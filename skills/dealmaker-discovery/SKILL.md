@@ -77,6 +77,11 @@ If pressured to promise an unshipped `roadmapDoNotPromise` feature during discov
 - Log ineffective discovery framings or failed objection angles to `dead-ends.jsonl`.
 - If drafting a post-call recap email or calendar invite to the buyer, mark it **`Draft-Only`** (`external_send=pending-confirm`) and **hard-pause for explicit human `ExternalMessage` confirmation** before sending.
 
+## On-Demand Local Tooling
+
+- **Objection Playbook Audit:** Run `node engine/deal-engine.js verify-objections --json` (`<= 8 KiB` JSON) to deterministically verify every `objectionPlaybook` `proofSource` path/peer reference against workspace evidence.
+- **Truthfulness & Compliance Check:** Flags missing artifacts, `roadmapDoNotPromise` leakage, and `RedLine` `INV-DC-10` unverified-certification copy before discovery calls.
+
 ## 6. Output Format
 
 ```text

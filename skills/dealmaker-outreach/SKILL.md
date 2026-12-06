@@ -76,6 +76,11 @@ Before any external tool call (`ExternalMessage`, mail/CRM MCP tools, or outboun
 3. **Hard-pause** and wait for explicit human confirmation to send (or human edits to revise the draft).
 4. After human review or observed buyer outcomes, record anonymized objective signals (`accepted`, `human_edited`, `replied`, `bounced`) to `$CREW_CONFIG_DIR/memory/grpo-signals.jsonl` (or `$CREW_CONFIG_DIR/enclaves/<enclave-id>/grpo-signals.jsonl` when regulated), and log consistently ignored angles to `dead-ends.jsonl`.
 
+## On-Demand Local Tooling
+
+- **Deterministic Outreach Pre-Flight:** Run `node engine/deal-engine.js lint-outreach --input-json '<draft>' --json` (`<= 8 KiB` JSON) before pausing at `ExternalMessage`.
+- **Automated Gate Coverage:** Enforces `Value-Not-Spam` patterns, `<= 110`-word first-touch brevity, `StoryTeller` `forbiddenClaims`, `shippedCapabilities` vs. `roadmapDoNotPromise`, and `RedLine` `INV-DC-10` compliance copy.
+
 ## 5. Output Format
 
 ```text

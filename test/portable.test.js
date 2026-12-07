@@ -102,10 +102,13 @@ const REQUIRED_SVGS = [
   'assets/badge-quinn.svg',
   'assets/badge-quinn-dark.svg',
   'assets/seal.svg',
+  'assets/seal-light.svg',
   'assets/seal-dark.svg',
   'assets/seal-quincy.svg',
+  'assets/seal-quincy-light.svg',
   'assets/seal-quincy-dark.svg',
   'assets/seal-quinn.svg',
+  'assets/seal-quinn-light.svg',
   'assets/seal-quinn-dark.svg',
 ];
 
@@ -125,10 +128,13 @@ const REQUIRED_PNGS = [
   'assets/badge-quinn.png',
   'assets/badge-quinn-dark.png',
   'assets/seal.png',
+  'assets/seal-light.png',
   'assets/seal-dark.png',
   'assets/seal-quincy.png',
+  'assets/seal-quincy-light.png',
   'assets/seal-quincy-dark.png',
   'assets/seal-quinn.png',
+  'assets/seal-quinn-light.png',
   'assets/seal-quinn-dark.png',
   'assets/icons/favicon-16x16.png',
   'assets/icons/favicon-32x32.png',
@@ -248,14 +254,83 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
     );
     assert.deepEqual(
       fs.readFileSync(path.join(REPO_ROOT, 'assets/seal.png')),
+      fs.readFileSync(path.join(REPO_ROOT, 'assets/seal-light.png')),
+      'Light-identity default assets/seal.png must match assets/seal-light.png byte-for-byte'
+    );
+    assert.deepEqual(
+      fs.readFileSync(path.join(REPO_ROOT, 'assets/seal.png')),
       fs.readFileSync(path.join(REPO_ROOT, 'assets/seal-quincy.png')),
       'Default assets/seal.png must match assets/seal-quincy.png byte-for-byte'
+    );
+    assert.deepEqual(
+      fs.readFileSync(path.join(REPO_ROOT, 'assets/seal-quincy.png')),
+      fs.readFileSync(path.join(REPO_ROOT, 'assets/seal-quincy-light.png')),
+      'assets/seal-quincy.png must match assets/seal-quincy-light.png byte-for-byte'
     );
     assert.deepEqual(
       fs.readFileSync(path.join(REPO_ROOT, 'assets/seal-dark.png')),
       fs.readFileSync(path.join(REPO_ROOT, 'assets/seal-quincy-dark.png')),
       'Default assets/seal-dark.png must match assets/seal-quincy-dark.png byte-for-byte'
     );
+    assert.deepEqual(
+      fs.readFileSync(path.join(REPO_ROOT, 'assets/seal-quinn.png')),
+      fs.readFileSync(path.join(REPO_ROOT, 'assets/seal-quinn-light.png')),
+      'assets/seal-quinn.png must match assets/seal-quinn-light.png byte-for-byte'
+    );
+    assert.equal(readRepoFile('assets/seal.svg'), readRepoFile('assets/seal-light.svg'));
+    assert.equal(readRepoFile('assets/seal.svg'), readRepoFile('assets/seal-quincy.svg'));
+    assert.equal(readRepoFile('assets/seal-quincy.svg'), readRepoFile('assets/seal-quincy-light.svg'));
+    assert.equal(readRepoFile('assets/seal-dark.svg'), readRepoFile('assets/seal-quincy-dark.svg'));
+    assert.equal(readRepoFile('assets/seal-quinn.svg'), readRepoFile('assets/seal-quinn-light.svg'));
+
+    // Canonical 512x512 serrated tax-stamp medallion invariants + exact PNG/SVG parity
+    const { decodePng } = require(path.join(REPO_ROOT, 'scripts', 'build-assets.js'));
+    const sealBases = [
+      ['assets/seal', 'light'],
+      ['assets/seal-light', 'light'],
+      ['assets/seal-dark', 'dark'],
+      ['assets/seal-quincy', 'light'],
+      ['assets/seal-quincy-light', 'light'],
+      ['assets/seal-quincy-dark', 'dark'],
+      ['assets/seal-quinn', 'light'],
+      ['assets/seal-quinn-light', 'light'],
+      ['assets/seal-quinn-dark', 'dark'],
+    ];
+    for (const [base, expectedTheme] of sealBases) {
+      const pngBuf = fs.readFileSync(path.join(REPO_ROOT, `${base}.png`));
+      const decoded = decodePng(pngBuf);
+      assert.equal(decoded.width, 512, `${base}.png width must be 512`);
+      assert.equal(decoded.height, 512, `${base}.png height must be 512`);
+
+      // Transparent outer corners outside the serrated tax-stamp teeth
+      for (const [cx, cy] of [
+        [0, 0],
+        [511, 0],
+        [0, 511],
+        [511, 511],
+      ]) {
+        const idx = (cy * 512 + cx) * 4;
+        assert.equal(decoded.data[idx + 3], 0, `${base}.png corner (${cx},${cy}) must be transparent`);
+      }
+
+      // Medallion centerpiece backdrop polarity (warm parchment light vs rich dark surface)
+      const surfIdx = (256 * 512 + 130) * 4;
+      const surfLum = (decoded.data[surfIdx] + decoded.data[surfIdx + 1] + decoded.data[surfIdx + 2]) / 3;
+      if (expectedTheme === 'light') {
+        assert.ok(surfLum > 220, `${base}.png light medallion surface expected bright parchment, got lum=${surfLum}`);
+      } else {
+        assert.ok(surfLum < 45, `${base}.png dark medallion surface expected rich dark surface, got lum=${surfLum}`);
+      }
+
+      // Exact PNG/SVG parity
+      const svgText = readRepoFile(`${base}.svg`);
+      assert.ok(svgText.includes('viewBox="0 0 512 512"'), `${base}.svg must have viewBox="0 0 512 512"`);
+      assert.ok(svgText.includes('width="512"'), `${base}.svg must have width="512"`);
+      assert.ok(svgText.includes('height="512"'), `${base}.svg must have height="512"`);
+      const expectedUri = `data:image/png;base64,${pngBuf.toString('base64')}`;
+      assert.ok(svgText.includes(expectedUri), `${base}.svg must wrap exact lossless ${base}.png data URI`);
+    }
+
     assert.ok(readRepoFile('assets/logo.svg').includes('QUOTA QUINCY'));
     assert.ok(readRepoFile('assets/hero.svg').includes('Quota Quincy'));
     assert.ok(readRepoFile('assets/badge.svg').includes('QUOTA QUINCY'));
@@ -484,9 +559,16 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
     for (const rel of svgFiles) {
       const content = readRepoFile(rel);
       assert.equal(assertValidSvgXml(content, rel), true, `XML validation failed for ${rel}`);
-      assert.ok(content.includes('Consolas'), `${rel} missing Windows Consolas monospace fallback`);
-      assert.ok(content.includes('Liberation Mono'), `${rel} missing Linux Liberation Mono fallback`);
-      assert.ok(content.includes('DejaVu Sans Mono'), `${rel} missing Linux DejaVu Sans Mono fallback`);
+      if (content.includes('<text')) {
+        assert.ok(content.includes('Consolas'), `${rel} missing Windows Consolas monospace fallback`);
+        assert.ok(content.includes('Liberation Mono'), `${rel} missing Linux Liberation Mono fallback`);
+        assert.ok(content.includes('DejaVu Sans Mono'), `${rel} missing Linux DejaVu Sans Mono fallback`);
+      } else {
+        assert.ok(
+          content.includes('<image href="data:image/png;base64,'),
+          `${rel} without <text> must embed a lossless PNG <image>`
+        );
+      }
     }
   });
 

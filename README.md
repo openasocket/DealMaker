@@ -39,6 +39,10 @@
 
 </div>
 
+| **Quota Quincy Verification Seal (Default)** | **Quota Quinn Verification Seal (Alter-Ego)** |
+| :---: | :---: |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/seal-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/seal-light.png"><img src="assets/seal.png" width="210" height="210" alt="DealMaker — Quota Quincy 3-Gate Verification Seal"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="assets/seal-quinn-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/seal-quinn-light.png"><img src="assets/seal-quinn.png" width="210" height="210" alt="DealMaker — Quota Quinn 3-Gate Verification Seal"></picture> |
+
 ---
 
 ## How It Works
@@ -273,7 +277,7 @@ DealMaker ships **Dual Adaptive** assets — **Briefing Light** *(default)* and 
 | **Brand Badge** | [`assets/badge.png`](./assets/badge.png) · [`assets/badge-quincy.png`](./assets/badge-quincy.png) · [`assets/badge-quinn.png`](./assets/badge-quinn.png) | [`assets/badge-dark.png`](./assets/badge-dark.png) · [`assets/badge-quincy-dark.png`](./assets/badge-quincy-dark.png) · [`assets/badge-quinn-dark.png`](./assets/badge-quinn-dark.png) | `480×160` PNG · `480×160` SVG |
 | **Widescreen Hero** | [`assets/hero-dual.png`](./assets/hero-dual.png) · [`assets/hero.png`](./assets/hero.png) | [`assets/hero-dual-dark.png`](./assets/hero-dual-dark.png) · [`assets/hero-dark.png`](./assets/hero-dark.png) | `1600×760` HiDPI PNG · `1200×420` SVG (`hero*.svg`) |
 | **Alter-Ego Portraits** | [`assets/quincy.png`](./assets/quincy.png) · [`assets/quinn.png`](./assets/quinn.png) · [`assets/quincy-sticker.png`](./assets/quincy-sticker.png) · [`assets/quinn-sticker.png`](./assets/quinn-sticker.png) | [`assets/quincy-dark.png`](./assets/quincy-dark.png) · [`assets/quinn-dark.png`](./assets/quinn-dark.png) | `1024×1024` HiDPI PNG · `512×512` SVG (`quincy*.svg`, `quinn*.svg`) |
-| **Notary Seal** | [`assets/seal.png`](./assets/seal.png) · [`assets/seal-quincy.png`](./assets/seal-quincy.png) · [`assets/seal-quinn.png`](./assets/seal-quinn.png) | [`assets/seal-dark.png`](./assets/seal-dark.png) · [`assets/seal-quincy-dark.png`](./assets/seal-quincy-dark.png) · [`assets/seal-quinn-dark.png`](./assets/seal-quinn-dark.png) | `512×512` PNG · `512×512` SVG |
+| **Verification Seal** | [`assets/seal.png`](./assets/seal.png) · [`assets/seal-light.png`](./assets/seal-light.png) · [`assets/seal-quincy.png`](./assets/seal-quincy.png) · [`assets/seal-quincy-light.png`](./assets/seal-quincy-light.png) · [`assets/seal-quinn.png`](./assets/seal-quinn.png) · [`assets/seal-quinn-light.png`](./assets/seal-quinn-light.png) *(paired `.svg`)* | [`assets/seal-dark.png`](./assets/seal-dark.png) · [`assets/seal-quincy-dark.png`](./assets/seal-quincy-dark.png) · [`assets/seal-quinn-dark.png`](./assets/seal-quinn-dark.png) *(paired `.svg`)* | `512×512` serrated medallion PNG · `512×512` SVG (exact parity) |
 | **Favicons & App Icons** | [`favicon.ico`](./favicon.ico) · [`assets/favicon.ico`](./assets/favicon.ico) · [`assets/icons/quincy-favicon.ico`](./assets/icons/quincy-favicon.ico) | App icons in `assets/icons/` (`16×16` to `1024×1024`) | Multi-size ICO (`16×16, 32×32, 48×48`) |
 
 Rebuild deterministic SVGs and icons anytime (preserves the 18 hand-vendored rasters unless `--force-raster` is passed):

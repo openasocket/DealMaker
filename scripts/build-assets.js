@@ -716,16 +716,53 @@ class Canvas {
     }
   }
 
-  // Notched notary seal ring
+  // Notched notary / tax-stamp seal rosette (exact O(1)-per-pixel polar half-tooth SDF)
   fillSealRosette(cx, cy, rOuter, notches, toothDepth, hex, alpha = 1) {
-    const pts = [];
-    const steps = notches * 2;
-    for (let i = 0; i < steps; i++) {
-      const ang = (i * Math.PI * 2) / steps;
-      const r = i % 2 === 0 ? rOuter : rOuter - toothDepth;
-      pts.push([cx + Math.cos(ang) * r, cy + Math.sin(ang) * r]);
+    const col = hexToRgba(hex, alpha);
+    const rInner = rOuter - toothDepth;
+    const sector = (Math.PI * 2) / notches;
+    const halfSector = sector / 2;
+    const ax = rOuter;
+    const ay = 0;
+    const bx = rInner * Math.cos(halfSector);
+    const by = rInner * Math.sin(halfSector);
+    const ex = bx - ax;
+    const ey = by - ay;
+    const l2 = ex * ex + ey * ey || 1;
+
+    const x0 = Math.max(0, Math.floor(cx - rOuter - 2));
+    const x1 = Math.min(this.width - 1, Math.ceil(cx + rOuter + 2));
+    const y0 = Math.max(0, Math.floor(cy - rOuter - 2));
+    const y1 = Math.min(this.height - 1, Math.ceil(cy + rOuter + 2));
+
+    for (let py = y0; py <= y1; py++) {
+      const dy = py + 0.5 - cy;
+      for (let px = x0; px <= x1; px++) {
+        const dx = px + 0.5 - cx;
+        const r = Math.hypot(dx, dy);
+        if (r <= rInner - 2) {
+          this.blend(px, py, col, 1);
+          continue;
+        }
+        if (r >= rOuter + 2) continue;
+
+        let ang = Math.atan2(dy, dx) + Math.PI / 2;
+        ang = ((ang % sector) + sector) % sector;
+        if (ang > halfSector) ang = sector - ang;
+
+        const lx = r * Math.cos(ang);
+        const ly = r * Math.sin(ang);
+        const t = clamp(((lx - ax) * ex + (ly - ay) * ey) / l2, 0, 1);
+        const qx = ax + t * ex;
+        const qy = ay + t * ey;
+        const dist = Math.hypot(lx - qx, ly - qy);
+        const cross = ex * (ly - ay) - ey * (lx - ax);
+        const signed = cross >= 0 ? -dist : dist;
+        if (signed < 0.75) {
+          this.blend(px, py, col, clamp(0.5 - signed, 0, 1));
+        }
+      }
     }
-    this.fillPolygon(pts, hex, alpha);
   }
 
   // High-quality premultiplied-alpha area-box downsampler/blitter (preserves comic-ink halftones cleanly)
@@ -794,6 +831,27 @@ class Canvas {
         this.blend(px, py, [r, g, b, Math.round(clamp(avgA, 0, 1) * 255)], opacity * clipCov);
       }
     }
+  }
+
+  // Measure total horizontal width of SDF stroke typography
+  measureText(text, fontSize, opts = {}) {
+    const str = String(text).toUpperCase();
+    const charW = fontSize * (opts.aspect || 0.62);
+    const tracking = fontSize * (opts.letterSpacing !== undefined ? opts.letterSpacing : 0.22);
+    const advanceOf = (ch) => {
+      if (ch === ' ') return charW * 0.55;
+      if (ch === 'I' || ch === '1') return charW * 0.45;
+      if (ch === '·' || ch === '.' || ch === ':') return charW * 0.4;
+      if (ch === 'M' || ch === 'W') return charW * 1.12;
+      if (ch === '✦' || ch === '✓') return charW * 1.05;
+      return charW;
+    };
+    let totalW = 0;
+    for (let i = 0; i < str.length; i++) {
+      totalW += advanceOf(str[i]);
+      if (i < str.length - 1) totalW += tracking;
+    }
+    return totalW;
   }
 
   // Crisp SDF anti-aliased geometric uppercase stroke typography
@@ -1094,6 +1152,127 @@ function findAlphaBounds(img, alphaThreshold = 20) {
 }
 
 const PORTRAIT_CACHE = new Map();
+const STICKER_CACHE = new Map();
+
+function loadStickerPortrait(alterEgo) {
+  if (STICKER_CACHE.has(alterEgo)) return STICKER_CACHE.get(alterEgo);
+  const stickerPath = path.join(ASSETS_DIR, `${alterEgo}-sticker.png`);
+  let entry = null;
+  if (fs.existsSync(stickerPath)) {
+    const img = decodePng(fs.readFileSync(stickerPath));
+    entry = { img, bounds: findAlphaBounds(img) };
+  }
+  STICKER_CACHE.set(alterEgo, entry);
+  return entry;
+}
+
+// Separable premultiplied-alpha Lanczos-3 downsampler (2x supersampled 1024x1024 -> 512x512)
+function lanczos3Weight(x) {
+  const ax = Math.abs(x);
+  if (ax < 1e-8) return 1;
+  if (ax >= 3) return 0;
+  const px = Math.PI * ax;
+  return (Math.sin(px) / px) * (Math.sin(px / 3) / (px / 3));
+}
+
+function buildLanczosTaps(srcSize, dstSize) {
+  const scale = srcSize / dstSize;
+  const filterScale = Math.max(1, scale);
+  const support = 3 * filterScale;
+  const taps = new Array(dstSize);
+  for (let d = 0; d < dstSize; d++) {
+    const center = (d + 0.5) * scale - 0.5;
+    const left = Math.max(0, Math.floor(center - support));
+    const right = Math.min(srcSize - 1, Math.ceil(center + support));
+    const indices = [];
+    const weights = [];
+    let sum = 0;
+    for (let s = left; s <= right; s++) {
+      const w = lanczos3Weight((s - center) / filterScale);
+      if (w !== 0) {
+        indices.push(s);
+        weights.push(w);
+        sum += w;
+      }
+    }
+    const invSum = sum !== 0 ? 1 / sum : 1;
+    for (let k = 0; k < weights.length; k++) weights[k] *= invSum;
+    taps[d] = { indices, weights };
+  }
+  return taps;
+}
+
+function downsampleLanczos3(srcCanvas, dstW, dstH) {
+  const srcW = srcCanvas.width;
+  const srcH = srcCanvas.height;
+  const src = srcCanvas.data;
+  const hTaps = buildLanczosTaps(srcW, dstW);
+  const vTaps = buildLanczosTaps(srcH, dstH);
+
+  // Pass 1: horizontal premultiplied-alpha Lanczos-3 (srcW x srcH -> dstW x srcH)
+  const tmp = new Float32Array(dstW * srcH * 4);
+  for (let y = 0; y < srcH; y++) {
+    const srcRow = y * srcW * 4;
+    const tmpRow = y * dstW * 4;
+    for (let dx = 0; dx < dstW; dx++) {
+      const { indices, weights } = hTaps[dx];
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      for (let k = 0; k < indices.length; k++) {
+        const si = srcRow + indices[k] * 4;
+        const w = weights[k];
+        const sa = src[si + 3] / 255;
+        const wa = w * sa;
+        r += (src[si] / 255) * wa;
+        g += (src[si + 1] / 255) * wa;
+        b += (src[si + 2] / 255) * wa;
+        a += wa;
+      }
+      const ti = tmpRow + dx * 4;
+      tmp[ti] = r;
+      tmp[ti + 1] = g;
+      tmp[ti + 2] = b;
+      tmp[ti + 3] = a;
+    }
+  }
+
+  // Pass 2: vertical Lanczos-3 (dstW x srcH -> dstW x dstH)
+  const out = new Uint8Array(dstW * dstH * 4);
+  for (let dy = 0; dy < dstH; dy++) {
+    const { indices, weights } = vTaps[dy];
+    const outRow = dy * dstW * 4;
+    for (let dx = 0; dx < dstW; dx++) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      for (let k = 0; k < indices.length; k++) {
+        const ti = (indices[k] * dstW + dx) * 4;
+        const w = weights[k];
+        r += tmp[ti] * w;
+        g += tmp[ti + 1] * w;
+        b += tmp[ti + 2] * w;
+        a += tmp[ti + 3] * w;
+      }
+      const oi = outRow + dx * 4;
+      const ca = clamp(a, 0, 1);
+      if (ca <= 1e-4) {
+        out[oi] = 0;
+        out[oi + 1] = 0;
+        out[oi + 2] = 0;
+        out[oi + 3] = 0;
+      } else {
+        out[oi] = clamp(Math.round((r / ca) * 255), 0, 255);
+        out[oi + 1] = clamp(Math.round((g / ca) * 255), 0, 255);
+        out[oi + 2] = clamp(Math.round((b / ca) * 255), 0, 255);
+        out[oi + 3] = clamp(Math.round(ca * 255), 0, 255);
+      }
+    }
+  }
+  return out;
+}
 
 function loadPortraitCutout(alterEgo, theme) {
   const key = `${alterEgo}:${theme}`;
@@ -1503,61 +1682,118 @@ function renderBadgePng(alterEgo, theme) {
 }
 
 function renderSealPng(alterEgo, theme) {
+  // Canonical 512x512 serrated tax-stamp verification medallion (2x supersampled -> Lanczos-3 downsample)
+  const S = 2;
+  const W = 512 * S;
+  const H = 512 * S;
+  const cx = 256 * S;
+  const cy = 256 * S;
+
   const p = PALETTES[theme];
   const isQuincy = alterEgo === 'quincy';
   const accent = isQuincy ? p.gold : p.primary;
+  const secondaryAccent = p.crimson;
+  // Deep Guardrail Crimson: WCAG AA >= 5.2:1 contrast ratio with #FFFFFF across light and dark modes
+  const ribbonFill = '#D41942';
   const personaLabel = isQuincy ? 'QUOTA QUINCY' : 'QUOTA QUINN';
 
-  const c = new Canvas(512, 512);
-  c.fillLinearGradient(p.ground, p.surface);
-  c.fillRadialGlow(256, 256, 240, accent, theme === 'dark' ? 0.24 : 0.12);
+  // Transparent outer canvas (rgba 0,0,0,0) so the serrated silhouette floats cleanly on any backdrop
+  const c = new Canvas(W, H);
 
-  // Outer notched guilloche seal rosette & verification rings
-  c.fillSealRosette(256, 256, 232, 36, 14, accent);
-  c.fillCircle(256, 256, 206, p.ground);
-  c.strokeCircle(256, 256, 201, 5, p.crimson);
-  c.strokeCircle(256, 256, 180, 2.5, p.gold);
+  // 1. Outer 36-tooth serrated tax-stamp rosette (rOuter=238, rValley=222, toothDepth=16)
+  c.fillSealRosette(cx, cy, 238 * S, 36, 16 * S, accent);
 
-  // Perimeter verification stars around the seal ring (omit 12 & 6 o'clock hidden behind banners)
-  for (let i = 0; i < 12; i++) {
-    if (i === 3 || i === 9) continue;
+  // 2. Verification ring band (r=210 ground, r=203 sw=5 secondary accent, r=182 sw=2.5 primary accent)
+  c.fillCircle(cx, cy, 210 * S, p.ground);
+  c.strokeCircle(cx, cy, 203 * S, 5 * S, secondaryAccent);
+  c.strokeCircle(cx, cy, 182 * S, 2.5 * S, accent);
+
+  // 3. 6 perimeter 4-point stars along the open left/right verification ring arcs (2, 3, 4, 8, 9, 10 o'clock)
+  for (const i of [0, 1, 5, 6, 7, 11]) {
     const ang = (i * Math.PI * 2) / 12;
-    const sx = 256 + Math.cos(ang) * 190.5;
-    const sy = 256 + Math.sin(ang) * 190.5;
-    c.fillNorthStar(sx, sy, 7.5, 2.5, i % 3 === 0 ? p.crimson : p.gold);
+    const sx = cx + Math.cos(ang) * (192.5 * S);
+    const sy = cy + Math.sin(ang) * (192.5 * S);
+    const starCol = i === 0 || i === 6 ? secondaryAccent : accent;
+    c.fillNorthStar(sx, sy, 8.0 * S, 2.8 * S, starCol);
   }
 
-  // Centerpiece: Refreshed Dec 7 Alter-Ego Portrait Medallion
-  drawRefreshedPortraitMedallion(c, 256, 254, 154, alterEgo, theme, {
-    rimWidth: 4.5,
-    innerRim: true,
-    crimsonPip: false,
-    fitRatio: 1.74,
-    yOffsetRatio: 0.04,
-  });
+  // 4. Centerpiece Portrait Medallion (r=156 surface fill + canonical die-cut *-sticker.png clipped to r=150)
+  const rMed = 156 * S;
+  const rClip = 150 * S;
+  c.fillCircle(cx, cy, rMed, p.surface);
 
-  // Top Notary Banner Pill: DEALMAKER · QUOTA QUINCY / QUINN
-  const topW = 296;
-  const topX = 256 - topW / 2;
-  c.fillRoundedRect(topX, 58, topW, 38, 19, p.ground);
-  c.strokeRoundedRect(topX, 58, topW, 38, 19, 2.8, accent);
-  c.drawText(`DEALMAKER · ${personaLabel}`, 256, 70.5, 12.5, 2.0, p.ink, {
+  const sticker = loadStickerPortrait(alterEgo);
+  if (sticker) {
+    const { img, bounds } = sticker;
+    const targetH = 274 * S;
+    const scale = targetH / Math.max(1, bounds.h);
+    const drawW = bounds.w * scale;
+    const drawH = bounds.h * scale;
+    const dx = cx - drawW / 2;
+    const dy = cy - drawH / 2 + 2 * S;
+    c.blitImage(img, dx, dy, drawW, drawH, {
+      srcX: bounds.x,
+      srcY: bounds.y,
+      srcW: bounds.w,
+      srcH: bounds.h,
+      clipCircle: { cx, cy, r: rClip },
+    });
+  } else {
+    drawPortraitOnCanvas(c, cx, cy, rMed * 2.1, alterEgo, theme);
+  }
+
+  // Crisp 4.5px primary-accent outer rim + subtle 1.5px inner hairline
+  c.strokeCircle(cx, cy, rMed, 4.5 * S, accent);
+  c.strokeCircle(cx, cy, 149 * S, 1.5 * S, p.ink, theme === 'dark' ? 0.22 : 0.25);
+
+  // 5. Top Identity Pill: x=103..409 (w=306, h=40, rx=20), y=54..94
+  const topW = 306 * S;
+  const topH = 40 * S;
+  const topX = cx - topW / 2;
+  const topY = 54 * S;
+  c.fillRoundedRect(topX, topY, topW, topH, 20 * S, p.ground);
+  c.strokeRoundedRect(topX, topY, topW, topH, 20 * S, 3 * S, accent);
+  const topFontSize = 13.5 * S;
+  c.drawText(`DEALMAKER · ${personaLabel}`, cx, topY + (topH - topFontSize) / 2, topFontSize, 2.2 * S, p.ink, {
     align: 'center',
     letterSpacing: 0.16,
   });
 
-  // Bottom Verification Ribbon Pill: ✓ 3-GATE VERIFIED ✦
-  const botW = 304;
-  const botX = 256 - botW / 2;
-  const ribbonFill = theme === 'dark' ? '#E11D48' : p.crimson;
-  c.fillRoundedRect(botX, 404, botW, 44, 22, ribbonFill);
-  c.strokeRoundedRect(botX, 404, botW, 44, 22, 2.8, p.ground);
-  c.drawText('✓ 3-GATE VERIFIED ✦', 256, 418.5, 14.5, 2.3, '#FFFFFF', {
-    align: 'center',
-    letterSpacing: 0.18,
-  });
+  // 6. Bottom Verification Ribbon Pill: x=100..412 (w=312, h=44, rx=22), y=406..450
+  const botW = 312 * S;
+  const botH = 44 * S;
+  const botX = cx - botW / 2;
+  const botY = 406 * S;
+  c.fillRoundedRect(botX, botY, botW, botH, 22 * S, ribbonFill);
+  c.strokeRoundedRect(botX, botY, botW, botH, 22 * S, 3.5 * S, p.ground);
 
-  return encodePng(c.width, c.height, c.data);
+  // Geometric vector checkmark (left) + bold uppercase monospace label + vector 4-point star (right) in #FFFFFF
+  const botLabel = '3-GATE VERIFIED';
+  const botFontSize = 14.5 * S;
+  const botOpts = { letterSpacing: 0.18 };
+  const labelW = c.measureText(botLabel, botFontSize, botOpts);
+  const checkW = 14 * S;
+  const starW = 14 * S;
+  const gap = 12 * S;
+  const totalW = checkW + gap + labelW + gap + starW;
+  const startX = cx - totalW / 2;
+  const midY = botY + botH / 2;
+
+  // Vector checkmark (left)
+  const ckX = startX;
+  c.fillLine(ckX, midY + 1 * S, ckX + 4.5 * S, midY + 5.5 * S, 2.8 * S, '#FFFFFF');
+  c.fillLine(ckX + 4.5 * S, midY + 5.5 * S, ckX + 13 * S, midY - 5.5 * S, 2.8 * S, '#FFFFFF');
+
+  // Centered label
+  const textX = startX + checkW + gap;
+  c.drawText(botLabel, textX, midY - botFontSize / 2, botFontSize, 2.4 * S, '#FFFFFF', botOpts);
+
+  // Vector 4-point star (right)
+  const starCx = textX + labelW + gap + starW / 2;
+  c.fillNorthStar(starCx, midY, 7.2 * S, 2.5 * S, '#FFFFFF');
+
+  const downsampled = downsampleLanczos3(c, 512, 512);
+  return encodePng(512, 512, downsampled);
 }
 
 function renderIconPng(size, alterEgo = 'quincy') {
@@ -1767,40 +2003,19 @@ function renderBadgeSvg(alterEgo, theme) {
 `;
 }
 
-function renderSealSvg(alterEgo, theme) {
+function renderSealSvg(alterEgo, theme, pngBuf) {
   const p = PALETTES[theme];
   const isQuincy = alterEgo === 'quincy';
-  const outerColor = escapeXml(isQuincy ? p.gold : p.primary);
   const name = isQuincy ? 'QUOTA QUINCY' : 'QUOTA QUINN';
-  const ariaLabel = escapeXml(`DealMaker ${name} Verification Seal (${p.name})`);
-  const topRingId = escapeXml(`seal-ring-top-${alterEgo}-${theme}`);
-  const botRingId = escapeXml(`seal-ring-bot-${alterEgo}-${theme}`);
-  const monoFont = escapeXml(MONO_FONT);
-  const rosettePts = [];
-  for (let i = 0; i < 72; i++) {
-    const ang = (i * Math.PI * 2) / 72;
-    const rad = i % 2 === 0 ? 228 : 214;
-    rosettePts.push(`${(256 + Math.cos(ang) * rad).toFixed(1)},${(256 + Math.sin(ang) * rad).toFixed(1)}`);
-  }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="${ariaLabel}">
-  <defs>
-    <path id="${topRingId}" d="M 86,256 A 170,170 0 1,1 426,256"/>
-    <path id="${botRingId}" d="M 426,256 A 170,170 0 1,1 86,256"/>
-  </defs>
-  <rect width="512" height="512" rx="72" fill="${escapeXml(p.ground)}"/>
-  <polygon points="${escapeXml(rosettePts.join(' '))}" fill="${outerColor}"/>
-  <circle cx="256" cy="256" r="200" fill="${escapeXml(p.ground)}"/>
-  <circle cx="256" cy="256" r="194" fill="none" stroke="${escapeXml(p.crimson)}" stroke-width="5"/>
-  <circle cx="256" cy="256" r="144" fill="${escapeXml(p.surface)}" stroke="${escapeXml(p.gold)}" stroke-width="3"/>
-  <text font-family="${monoFont}" font-size="15.5" font-weight="700" letter-spacing="2.4" fill="${escapeXml(p.ink)}">
-    <textPath href="#${topRingId}" startOffset="50%" text-anchor="middle">${escapeXml('ICP-QUALIFIED · VALUE-NOT-SPAM · PIPELINE-TRUTH')}</textPath>
-  </text>
-  <text font-family="${monoFont}" font-size="14.5" font-weight="700" letter-spacing="2.5" fill="${escapeXml(p.crimson)}">
-    <textPath href="#${botRingId}" startOffset="50%" text-anchor="middle">${escapeXml(`EXTERNALMESSAGE CONFIRM-ALWAYS · ${name} · CREW✦`)}</textPath>
-  </text>
-  <text x="234" y="286" text-anchor="middle" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="148" font-weight="700" fill="${outerColor}">${escapeXml('C')}</text>
-  <path d="${escapeXml(northStarPath(306, 224, 42, 12))}" fill="${escapeXml(isQuincy ? p.primary : p.gold)}"/>
-  <path d="M 206,328 L 240,358 L 310,304" fill="none" stroke="${escapeXml(p.crimson)}" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  const title = escapeXml(`DealMaker ${name} Verification Seal — 3-Gate Verified (${p.name})`);
+  const ariaLabel = escapeXml(
+    `DEALMAKER ${name} 512x512 serrated verification seal (${p.name}): ICP-Qualified, Value-Not-Spam, Pipeline-Truth — 3-GATE VERIFIED`
+  );
+  const rawPng = Buffer.isBuffer(pngBuf) ? pngBuf : renderSealPng(alterEgo, theme);
+  const dataUri = `data:image/png;base64,${rawPng.toString('base64')}`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="${ariaLabel}">
+  <title>${title}</title>
+  <image href="${dataUri}" x="0" y="0" width="512" height="512"/>
 </svg>
 `;
 }
@@ -1852,8 +2067,8 @@ function buildAllAssets(options = {}) {
     }
   }
 
-  // 3. Badges & Seals (Quincy default + explicit Quincy & Quinn variants, Light & Dark)
-  const badgeSealTargets = [
+  // 3a. Badges (Quincy default + explicit Quincy & Quinn variants, Light & Dark)
+  const badgeTargets = [
     ['quincy', 'light', ''],
     ['quincy', 'dark', '-dark'],
     ['quincy', 'light', '-quincy'],
@@ -1861,11 +2076,35 @@ function buildAllAssets(options = {}) {
     ['quinn', 'light', '-quinn'],
     ['quinn', 'dark', '-quinn-dark'],
   ];
-  for (const [alterEgo, theme, suffix] of badgeSealTargets) {
+  for (const [alterEgo, theme, suffix] of badgeTargets) {
     written.push(writeUtf8(`assets/badge${suffix}.svg`, renderBadgeSvg(alterEgo, theme)));
     written.push(writeBinary(`assets/badge${suffix}.png`, renderBadgePng(alterEgo, theme), writeOpts));
-    written.push(writeUtf8(`assets/seal${suffix}.svg`, renderSealSvg(alterEgo, theme)));
-    written.push(writeBinary(`assets/seal${suffix}.png`, renderSealPng(alterEgo, theme), writeOpts));
+  }
+
+  // 3b. Canonical 512x512 Serrated Tax-Stamp Verification Seals (Light-identity default + explicit Light/Dark + Quincy/Quinn twins)
+  const renderedSeals = new Map();
+  for (const alterEgo of ['quincy', 'quinn']) {
+    for (const theme of ['light', 'dark']) {
+      const png = renderSealPng(alterEgo, theme);
+      const svg = renderSealSvg(alterEgo, theme, png);
+      renderedSeals.set(`${alterEgo}:${theme}`, { png, svg });
+    }
+  }
+  const sealTargets = [
+    ['quincy', 'light', ''],
+    ['quincy', 'light', '-light'],
+    ['quincy', 'dark', '-dark'],
+    ['quincy', 'light', '-quincy'],
+    ['quincy', 'light', '-quincy-light'],
+    ['quincy', 'dark', '-quincy-dark'],
+    ['quinn', 'light', '-quinn'],
+    ['quinn', 'light', '-quinn-light'],
+    ['quinn', 'dark', '-quinn-dark'],
+  ];
+  for (const [alterEgo, theme, suffix] of sealTargets) {
+    const { png, svg } = renderedSeals.get(`${alterEgo}:${theme}`);
+    written.push(writeUtf8(`assets/seal${suffix}.svg`, svg));
+    written.push(writeBinary(`assets/seal${suffix}.png`, png, writeOpts));
   }
 
   // 4. Icons & Multi-Size Favicons (Quincy default + Quinn variant + root favicon.ico)
@@ -1917,6 +2156,7 @@ if (require.main === module) {
     renderHeroSvg,
     renderAvatarSvg,
     renderBadgeSvg,
+    renderSealPng,
     renderSealSvg,
     crc32,
     decodePng,

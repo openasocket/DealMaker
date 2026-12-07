@@ -33,6 +33,7 @@ const {
   HARD_COPY_LOCK_RECOMMENDATION,
   SENSITIVE_PATTERNS,
   findSensitiveViolation,
+  detectRoadmapOverpromise,
   readVibesSummary,
   defaultLedger,
   sanitizeLedger,
@@ -345,6 +346,8 @@ function evaluateAuditorAttestations(redlineStore, { now = new Date(), counter =
   const activeAttestations = [];
   const inactiveAttestations = [];
   const certifiedFrameworkSet = new Set();
+  const revokedFrameworkSet = new Set();
+  const attestationConflicts = [];
 
   if (rl) {
     const rawEntries = [];
@@ -432,6 +435,10 @@ function evaluateAuditorAttestations(redlineStore, { now = new Date(), counter =
         else if (statusIsInactive || raw.active === false) reason = `status:${statusRaw || 'inactive'}`;
         else if (!verifiedFlag) reason = 'unverified-flag';
 
+        if (statusRaw === 'revoked' || statusRaw === 'suspended' || statusRaw === 'failed') {
+          revokedFrameworkSet.add(normalizedFramework);
+        }
+
         inactiveAttestations.push({
           framework,
           normalizedFramework,
@@ -447,8 +454,40 @@ function evaluateAuditorAttestations(redlineStore, { now = new Date(), counter =
     }
   }
 
+  // Fail-closed revocation conflict resolution: if .redline.json records both an active attestation
+  // and a revoked/suspended/failed attestation for the same framework, revoke active status and lock.
+  const filteredActive = [];
+  for (const att of activeAttestations) {
+    const isRevoked =
+      revokedFrameworkSet.has(att.normalizedFramework) ||
+      Array.from(revokedFrameworkSet).some(
+        (rf) => att.normalizedFramework.startsWith(`${rf}-`) || rf.startsWith(`${att.normalizedFramework}-`)
+      );
+    if (isRevoked) {
+      certifiedFrameworkSet.delete(att.normalizedFramework);
+      inactiveAttestations.push(
+        Object.assign({}, att, {
+          status: 'revoked-conflict',
+          verified: false,
+          certified: false,
+          reason: 'contradictory-revocation-in-redline',
+        })
+      );
+      attestationConflicts.push({
+        kind: 'attestation-revocation-conflict',
+        framework: att.framework,
+        normalizedFramework: att.normalizedFramework,
+        sources: ['.redline.json'],
+        resolution: 'fail-closed-hard-copy-lock',
+        detail: `Contradictory .redline.json attestations for ${att.framework} (active alongside revoked/suspended/failed); INV-DC-10 Hard Copy Lock enforced.`,
+      });
+    } else {
+      filteredActive.push(att);
+    }
+  }
+
   const certifiedFrameworks = Array.from(certifiedFrameworkSet).sort();
-  const certified = activeAttestations.length > 0;
+  const certified = filteredActive.length > 0;
 
   return {
     status: certified ? 'verified-active' : 'readiness-only',
@@ -461,9 +500,10 @@ function evaluateAuditorAttestations(redlineStore, { now = new Date(), counter =
         )
       : HARD_COPY_LOCK_RECOMMENDATION,
     recommendedCopy: HARD_COPY_LOCK_RECOMMENDATION,
-    activeAttestations,
+    activeAttestations: filteredActive,
     inactiveAttestations,
     certifiedFrameworks,
+    conflicts: attestationConflicts,
     source: rl ? '.redline.json' : 'default-lock',
   };
 }
@@ -971,6 +1011,9 @@ function collectEvidence(options = {}) {
   const attestationStatus = evaluateAuditorAttestations(redlineRaw, { now, counter });
 
   // 6. Initialize SLA bounds (strictly null / unverified until backed by verified source)
+  const conflicts = Array.isArray(attestationStatus.conflicts)
+    ? [...attestationStatus.conflicts]
+    : [];
   const slaBounds = {
     verified: false,
     uptimeTargetPct: null,
@@ -982,15 +1025,56 @@ function collectEvidence(options = {}) {
     sources: [],
     compartment,
     items: [],
+    conflicts: [],
   };
+  const slaValuesByMetric = new Map();
 
   const recordSlaMetric = (metric, value, unit, source, rawEvidence) => {
     if (value === null || value === undefined) return;
     slaBounds.verified = true;
     if (!slaBounds.sources.includes(source)) slaBounds.sources.push(source);
+
+    if (!slaValuesByMetric.has(metric)) {
+      slaValuesByMetric.set(metric, new Map());
+    }
+    const sourceMap = slaValuesByMetric.get(metric);
+    sourceMap.set(source, value);
+
+    const allEntries = Array.from(sourceMap.entries()).map(([src, val]) => ({
+      source: src,
+      value: val,
+    }));
+    const distinctValues = Array.from(new Set(allEntries.map((e) => e.value)));
+
     if (slaBounds[metric] === null) {
       slaBounds[metric] = value;
+    } else if (distinctValues.length > 1) {
+      // Fail-closed conservative bound: lowest uptime target, longest duration/notification window
+      slaBounds[metric] =
+        metric === 'uptimeTargetPct'
+          ? Math.min(...distinctValues)
+          : Math.max(...distinctValues);
     }
+
+    if (distinctValues.length > 1) {
+      const existingIdx = slaBounds.conflicts.findIndex((c) => c.metric === metric);
+      const conflictObj = {
+        kind: 'sla-conflict',
+        metric,
+        unit,
+        values: allEntries,
+        sources: allEntries.map((e) => e.source),
+        conservativeValue: slaBounds[metric],
+        resolution: 'conservative-and-needs-verification',
+        detail: `Conflicting peer evidence for ${metric}: ${allEntries.map((e) => `${e.source}=${e.value}${unit === '%' ? '%' : ` ${unit}`}`).join(' vs ')}; reconcile peers before external commitment.`,
+      };
+      if (existingIdx >= 0) {
+        slaBounds.conflicts[existingIdx] = conflictObj;
+      } else {
+        slaBounds.conflicts.push(conflictObj);
+      }
+    }
+
     const cleanEvidence = sanitizeText(rawEvidence || `${metric}: ${value} ${unit}`, {
       counter,
       maxLength: 200,
@@ -1612,6 +1696,107 @@ function collectEvidence(options = {}) {
     }
   }
 
+  // 8b. Reconcile contradictory peer evidence (fail-closed: roadmapDoNotPromise & blocked claims win)
+  const roadmapItemStrings = roadmapDoNotPromise.map((r) => r.item);
+  if (roadmapItemStrings.length > 0 && shippedCapabilities.length > 0) {
+    for (let i = shippedCapabilities.length - 1; i >= 0; i -= 1) {
+      const cap = shippedCapabilities[i];
+      const rmCheck = detectRoadmapOverpromise(cap.capability, {
+        roadmapDoNotPromise: roadmapItemStrings,
+      });
+      const exactMatch = roadmapDoNotPromise.filter(
+        (r) => r.item.toLowerCase() === cap.capability.toLowerCase()
+      );
+      if (exactMatch.length > 0 || rmCheck.matchedRoadmapItems.length > 0) {
+        const matchedItems = new Set([
+          ...exactMatch.map((r) => r.item),
+          ...rmCheck.matchedRoadmapItems,
+        ]);
+        const roadmapSources = Array.from(
+          new Set(
+            roadmapDoNotPromise
+              .filter((r) => matchedItems.has(r.item))
+              .map((r) => r.source)
+          )
+        );
+        shippedCapabilities.splice(i, 1);
+        conflicts.push({
+          kind: 'shipped-vs-roadmap',
+          item: cap.capability,
+          sources: Array.from(new Set([cap.source, ...roadmapSources])),
+          shippedSource: cap.source,
+          roadmapSources,
+          resolution: 'roadmap-do-not-promise-wins',
+          detail: `Contradictory peer scope: "${cap.capability}" listed as shipped in ${cap.source} but marked roadmapDoNotPromise in ${roadmapSources.join(', ')}; excluded from shippedCapabilities.`,
+        });
+      }
+    }
+  }
+
+  // Reconcile StoryTeller proofPoints / RedLine approvedClaims vs RedLine blockedClaims / StoryTeller forbiddenClaims
+  if (redlineSummary.blockedClaims.length > 0 && storytellerSummary.proofPoints.length > 0) {
+    const blockedLower = redlineSummary.blockedClaims.map((b) => ({ raw: b, lower: b.toLowerCase() }));
+    storytellerSummary.proofPoints = storytellerSummary.proofPoints.filter((pp) => {
+      const ppLower = pp.toLowerCase();
+      const hit = blockedLower.find((b) => ppLower.includes(b.lower) || b.lower.includes(ppLower));
+      if (hit) {
+        conflicts.push({
+          kind: 'approved-vs-blocked-claim',
+          claim: pp,
+          blockedClaim: hit.raw,
+          sources: ['.storyteller.json', '.redline.json'],
+          resolution: 'blocked-claim-wins',
+          detail: `Contradictory peer claims: StoryTeller proofPoint "${pp}" conflicts with RedLine blockedClaim "${hit.raw}"; RedLine block takes precedence.`,
+        });
+        return false;
+      }
+      return true;
+    });
+  }
+
+  if (storytellerSummary.forbiddenClaims.length > 0 && redlineSummary.approvedClaims.length > 0) {
+    const forbiddenLower = storytellerSummary.forbiddenClaims.map((f) => ({ raw: f, lower: f.toLowerCase() }));
+    redlineSummary.approvedClaims = redlineSummary.approvedClaims.filter((ac) => {
+      const acLower = ac.toLowerCase();
+      const hit = forbiddenLower.find((f) => acLower.includes(f.lower) || f.lower.includes(acLower));
+      if (hit) {
+        conflicts.push({
+          kind: 'approved-vs-blocked-claim',
+          claim: ac,
+          blockedClaim: hit.raw,
+          sources: ['.redline.json', '.storyteller.json'],
+          resolution: 'blocked-claim-wins',
+          detail: `Contradictory peer claims: RedLine approvedClaim "${ac}" conflicts with StoryTeller forbiddenClaim "${hit.raw}"; forbidden claim takes precedence.`,
+        });
+        return false;
+      }
+      return true;
+    });
+  }
+
+  // Detect unverified certification claims asserted by sibling peer stores (.storyteller.json / .tinfoil.json)
+  // while .redline.json holds no verified active attestation (INV-DC-10 Hard Copy Lock holds).
+  const peerCertScanPools = [
+    { source: '.storyteller.json', texts: [...storytellerSummary.proofPoints, ...storytellerSummary.positioning] },
+    {
+      source: '.tinfoil.json',
+      texts: controls.filter((c) => c.source === '.tinfoil.json').map((c) => c.summary),
+    },
+  ];
+  for (const pool of peerCertScanPools) {
+    for (const txt of pool.texts) {
+      const lockCheck = applyHardCopyLock(txt, attestationStatus);
+      if (lockCheck.locked) {
+        conflicts.push({
+          kind: 'peer-certification-conflict',
+          sources: [pool.source, attestationStatus.source],
+          resolution: 'inv-dc-10-hard-copy-lock',
+          detail: `${pool.source} asserts unverified compliance certification without active .redline.json attestation; INV-DC-10 Hard Copy Lock enforced.`,
+        });
+      }
+    }
+  }
+
   // 9. Read-only .ai-audit/ VIBES provenance via readVibesSummary
   const vibes = readVibesSafe(resolvedRoot, rejectedSources, strictSymlinks);
   if (vibes.present) {
@@ -1929,6 +2114,10 @@ function collectEvidence(options = {}) {
     },
   };
 
+  for (const slaConflict of slaBounds.conflicts) {
+    conflicts.push(slaConflict);
+  }
+
   const sourcesLoaded =
     (ledgerPresent ? 1 : 0) + detectedPeers.length + (vibes.present ? 1 : 0) + repoFiles.length;
 
@@ -1953,6 +2142,7 @@ function collectEvidence(options = {}) {
     roadmapDoNotPromise,
     marginFloors,
     forbiddenClaims,
+    conflicts,
     facts,
     ledger,
     ledgerPresent,
@@ -1972,6 +2162,7 @@ function collectEvidence(options = {}) {
       repoFilesLoaded: repoFiles.length,
       controlsCount: controls.length,
       factsCount: facts.length,
+      conflictsCount: conflicts.length,
       rejectedCount: rejectedSources.length,
       vibesPresent: vibes.present,
       certified: attestationStatus.certified,

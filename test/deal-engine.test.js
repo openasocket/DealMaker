@@ -1927,4 +1927,710 @@ describe('DealMaker Deterministic Local Deal Engine (Phase 1 Test Suite)', () =>
       assert.ok(!JSON.stringify(pipe).includes('internal.corp.local'));
     });
   });
+
+  // -------------------------------------------------------------------------
+  // 8. Tier 1 Regressions: >12mo Payback, 3-Yr/Negative-Margin TCO,
+  //    Contradictory Peer Evidence, >128 Pagination & Auditor Edge Cases
+  // -------------------------------------------------------------------------
+  describe('8. Tier 1 TCO Payback Regressions, Contradictory Peers, >128 Pagination & Auditor Edge Cases', () => {
+    it('computes >12 month payback without repeating one-time implementationFeeUsd in Year 2-3 recurring costs', () => {
+      seedRichWorkspace(sb.cwd);
+
+      // Scenario A: Year-2 payback (exact 24.00 months)
+      // ACV=$40,000/yr, one-time impl=$20,000, credited pilot, Value=$50,000/yr, term=3yr
+      // Year 1: cost=$60,000, value=$50,000, cumNet=-$10,000
+      // Year 2: cost=$40,000 (NO impl repeat), value=$50,000, cumCost=$100,000, cumVal=$100,000, cumNet=$0 -> 24.0 mo
+      // Year 3: cost=$40,000 (NO impl repeat), value=$50,000, cumCost=$140,000, cumVal=$150,000, cumNet=+$10,000
+      const yr2Exact = dealEngine.calcTco(
+        {
+          accountSlug: 'yr2-exact-payback',
+          listAnnualAcvUsd: 40000,
+          discountPct: 0,
+          implementationFeeUsd: 20000,
+          pilotFeeUsd: 4000,
+          pilotCreditedToAnnual: true,
+          termYears: 3,
+          annualBuyerValueUsd: 50000,
+        },
+        { cwd: sb.cwd, env: sb.env }
+      );
+      assert.equal(yr2Exact.ok, true);
+      assert.equal(yr2Exact.pricing.oneTimeFeesUsd, 20000);
+      assert.equal(yr2Exact.pricing.recurringAnnualCostUsd, 40000);
+      assert.equal(yr2Exact.pricing.year1TotalCostUsd, 60000);
+      assert.equal(yr2Exact.pricing.totalContractValueUsd, 140000);
+      assert.equal(yr2Exact.roi.year1NetBenefitUsd, -10000);
+      assert.equal(yr2Exact.roi.recurringAnnualNetBenefitUsd, 10000);
+      assert.equal(yr2Exact.roi.multiYearBenefitUsd, 10000);
+      assert.equal(yr2Exact.roi.paybackMonths, 24);
+      assert.equal(yr2Exact.roi.neverPaysBack, false);
+      assert.deepEqual(
+        yr2Exact.roi.annualCashflows.map((y) => ({
+          year: y.year,
+          annualCostUsd: y.annualCostUsd,
+          cumulativeCostUsd: y.cumulativeCostUsd,
+          cumulativeBuyerValueUsd: y.cumulativeBuyerValueUsd,
+          cumulativeNetCashflowUsd: y.cumulativeNetCashflowUsd,
+        })),
+        [
+          { year: 1, annualCostUsd: 60000, cumulativeCostUsd: 60000, cumulativeBuyerValueUsd: 50000, cumulativeNetCashflowUsd: -10000 },
+          { year: 2, annualCostUsd: 40000, cumulativeCostUsd: 100000, cumulativeBuyerValueUsd: 100000, cumulativeNetCashflowUsd: 0 },
+          { year: 3, annualCostUsd: 40000, cumulativeCostUsd: 140000, cumulativeBuyerValueUsd: 150000, cumulativeNetCashflowUsd: 10000 },
+        ]
+      );
+
+      // Scenario B: Mid-Year-2 payback (20.00 months)
+      // ACV=$40,000, impl=$20,000, Value=$52,000/yr
+      // Year 1 deficit = $8,000; Year 2+ recurring net = $12,000/yr ($1,000/mo) -> 12 + 8 = 20.0 months
+      const yr2Mid = dealEngine.calcTco(
+        {
+          accountSlug: 'yr2-mid-payback',
+          listAnnualAcvUsd: 40000,
+          discountPct: 0,
+          implementationFeeUsd: 20000,
+          termYears: 3,
+          annualBuyerValueUsd: 52000,
+        },
+        { cwd: sb.cwd, env: sb.env }
+      );
+      assert.equal(yr2Mid.roi.paybackMonths, 20);
+      assert.equal(yr2Mid.roi.annualCashflows[0].cumulativeNetCashflowUsd, -8000);
+      assert.equal(yr2Mid.roi.annualCashflows[1].cumulativeNetCashflowUsd, 4000);
+      assert.equal(yr2Mid.roi.annualCashflows[2].cumulativeNetCashflowUsd, 16000);
+
+      // Scenario C: Year-3 payback (30.00 months) with non-credited pilot fee + implementation fee
+      // ACV=$40,000, impl=$20,000, non-credited pilot=$5,000 (oneTime=$25,000), Value=$50,000/yr, term=3yr
+      // Year 1: cost=$65,000, cumNet=-$15,000
+      // Year 2: cost=$40,000 (neither impl nor pilot repeated), cumCost=$105,000, cumVal=$100,000, cumNet=-$5,000
+      // Year 3: cost=$40,000, cumCost=$145,000, cumVal=$150,000, cumNet=+$5,000 -> 12 + (15000/10000)*12 = 30.0 months
+      const yr3Mid = dealEngine.calcTco(
+        {
+          accountSlug: 'yr3-mid-payback',
+          listAnnualAcvUsd: 40000,
+          discountPct: 0,
+          implementationFeeUsd: 20000,
+          pilotFeeUsd: 5000,
+          pilotCreditedToAnnual: false,
+          termYears: 3,
+          annualBuyerValueUsd: 50000,
+        },
+        { cwd: sb.cwd, env: sb.env }
+      );
+      assert.equal(yr3Mid.pricing.oneTimeFeesUsd, 25000);
+      assert.equal(yr3Mid.pricing.year1TotalCostUsd, 65000);
+      assert.equal(yr3Mid.pricing.totalContractValueUsd, 145000);
+      assert.equal(yr3Mid.roi.paybackMonths, 30);
+      assert.equal(yr3Mid.roi.annualCashflows[1].annualCostUsd, 40000);
+      assert.equal(yr3Mid.roi.annualCashflows[1].cumulativeNetCashflowUsd, -5000);
+      assert.equal(yr3Mid.roi.annualCashflows[2].annualCostUsd, 40000);
+      assert.equal(yr3Mid.roi.annualCashflows[2].cumulativeNetCashflowUsd, 5000);
+      assert.equal(yr3Mid.roi.multiYearBenefitUsd, 5000);
+    });
+
+    it('handles 3-year TCO edge cases, negative vendor gross margin, and never-pays-back deals cleanly', () => {
+      seedRichWorkspace(sb.cwd);
+
+      // 1. Negative recurring buyer net benefit (V < A): never pays back
+      const negBuyerNet = dealEngine.calcTco(
+        {
+          accountSlug: 'never-pays-back-neg',
+          listAnnualAcvUsd: 50000,
+          discountPct: 10, // ACV = $45,000
+          implementationFeeUsd: 10000,
+          termYears: 3,
+          annualBuyerValueUsd: 35000, // loses $10,000/yr recurring!
+        },
+        { cwd: sb.cwd, env: sb.env }
+      );
+      assert.equal(negBuyerNet.roi.paybackMonths, null);
+      assert.equal(negBuyerNet.roi.neverPaysBack, true);
+      assert.equal(negBuyerNet.roi.recurringAnnualNetBenefitUsd, -10000);
+      assert.equal(negBuyerNet.roi.annualCashflows[0].cumulativeNetCashflowUsd, -20000);
+      assert.equal(negBuyerNet.roi.annualCashflows[1].cumulativeNetCashflowUsd, -30000);
+      assert.equal(negBuyerNet.roi.annualCashflows[2].cumulativeNetCashflowUsd, -40000);
+      assert.equal(negBuyerNet.roi.multiYearBenefitUsd, -40000);
+      assert.ok(negBuyerNet.warnings.some((w) => /never reaches payback/i.test(w)));
+
+      // 2. Zero recurring buyer net benefit (V === A) with positive implementation fee: never pays back
+      const zeroRecurringNet = dealEngine.calcTco(
+        {
+          accountSlug: 'never-pays-back-flat',
+          listAnnualAcvUsd: 45000,
+          discountPct: 0,
+          implementationFeeUsd: 15000,
+          termYears: 3,
+          annualBuyerValueUsd: 45000,
+        },
+        { cwd: sb.cwd, env: sb.env }
+      );
+      assert.equal(zeroRecurringNet.roi.paybackMonths, null);
+      assert.equal(zeroRecurringNet.roi.neverPaysBack, true);
+      assert.equal(zeroRecurringNet.roi.annualCashflows[0].cumulativeNetCashflowUsd, -15000);
+      assert.equal(zeroRecurringNet.roi.annualCashflows[1].cumulativeNetCashflowUsd, -15000);
+      assert.equal(zeroRecurringNet.roi.annualCashflows[2].cumulativeNetCashflowUsd, -15000);
+
+      // 3. Zero implementation fee with V < A (regression: previously reported bogus >12mo payback!)
+      const zeroImplUnderwater = dealEngine.calcTco(
+        {
+          accountSlug: 'underwater-zero-impl',
+          listAnnualAcvUsd: 50000,
+          discountPct: 0,
+          implementationFeeUsd: 0,
+          termYears: 3,
+          annualBuyerValueUsd: 40000,
+        },
+        { cwd: sb.cwd, env: sb.env }
+      );
+      assert.equal(zeroImplUnderwater.roi.paybackMonths, null);
+      assert.equal(zeroImplUnderwater.roi.neverPaysBack, true);
+      assert.equal(zeroImplUnderwater.roi.multiYearBenefitUsd, -30000);
+
+      // 4. Negative vendor gross margin (COGS > ACV): blocked by MeasureUp floor
+      const negVendorMargin = dealEngine.calcTco(
+        {
+          accountSlug: 'neg-vendor-margin',
+          listAnnualAcvUsd: 50000,
+          discountPct: 10, // ACV = $45,000
+          cogsUsd: 54000, // GM = (45000 - 54000) / 45000 = -20%
+          termYears: 3,
+          annualBuyerValueUsd: 120000,
+        },
+        { cwd: sb.cwd, env: sb.env }
+      );
+      assert.equal(negVendorMargin.pricing.grossMarginPct, -20);
+      assert.equal(negVendorMargin.measureUpCheck.passed, false);
+      assert.equal(negVendorMargin.gateStatus, 'BLOCKED');
+      assert.ok(negVendorMargin.measureUpCheck.violations.some((v) => /margin/i.test(v)));
+
+      // 5. Extreme discount (90% off with 88% base GM => COGS 12% / 0.1 = 120% => -20% GM)
+      const extremeDiscount = dealEngine.calcTco(
+        {
+          accountSlug: 'extreme-discount-neg-gm',
+          listAnnualAcvUsd: 150000,
+          discountPct: 90,
+          termYears: 3,
+          annualBuyerValueUsd: 90000,
+        },
+        { cwd: sb.cwd, env: sb.env }
+      );
+      assert.equal(extremeDiscount.pricing.grossMarginPct, -20);
+      assert.equal(extremeDiscount.measureUpCheck.passed, false);
+      assert.equal(extremeDiscount.gateStatus, 'BLOCKED');
+
+      // 6. Export proposal Markdown clearly labels never-pays-back deals instead of NEEDS_VERIFICATION
+      const prop = dealEngine.exportProposal(
+        {
+          accountSlug: 'never-payback-prop',
+          listAnnualAcvUsd: 50000,
+          discountPct: 0,
+          implementationFeeUsd: 10000,
+          termYears: 3,
+          annualBuyerValueUsd: 40000,
+          format: 'md',
+        },
+        { cwd: sb.cwd, env: sb.env }
+      );
+      const md = fs.readFileSync(path.join(sb.cwd, prop.artifactPath), 'utf8');
+      assert.ok(md.includes('Never (negative/zero recurring net benefit)'));
+    });
+
+    it('detects and fails closed on contradictory peer evidence across SLA, shipped/roadmap, blocked claims, and attestations', () => {
+      seedRichWorkspace(sb.cwd, { certifiedSoc2: false });
+
+      // Inject contradictory peer stores:
+      // 1. RedLine uptime=99.9% & breach=24h vs InfraSmith uptime=99.5% & rto=12h vs TinFoil breach=72h vs SLA.md rto=4h
+      writeJson(sb.cwd, '.redline.json', {
+        approvedClaims: [
+          'Control Readiness & Pre-Assessment Evidence backed by repo controls',
+          '10x revenue overnight', // contradicts StoryTeller forbiddenClaims
+        ],
+        blockedClaims: ['Guaranteed zero-breach SLA'],
+        slaBounds: { uptimeTargetPct: 99.9, breachNotificationHours: 24, supportResponseHours: 4 },
+        auditorAttestations: [
+          {
+            framework: 'SOC 2 Type II',
+            auditor: 'Independent CPA Assurance LLP',
+            status: 'active',
+            verified: true,
+            expiresAt: '2099-12-31T00:00:00Z',
+          },
+          {
+            framework: 'SOC 2 Type II',
+            auditor: 'Independent CPA Assurance LLP',
+            status: 'revoked',
+            verified: false,
+          },
+        ],
+      });
+      writeJson(sb.cwd, '.infrasmith.json', {
+        backupPolicy: 'Daily encrypted snapshots',
+        slaBounds: { uptimeTargetPct: 99.5, rtoHours: 12, rpoHours: 1 },
+      });
+      writeJson(sb.cwd, '.tinfoil.json', {
+        encryption: 'AES-256 and TLS 1.3',
+        vulnerabilityPolicy: { summary: '24h triage', breachNotificationHours: 72 },
+      });
+      writeJson(sb.cwd, '.storyteller.json', {
+        positioning: ['We are ISO 27001 certified enterprise software'], // contradicts uncertified RedLine
+        proofPoints: [
+          'Deterministic local guardrails',
+          'Guaranteed zero-breach SLA', // contradicts RedLine blockedClaims
+        ],
+        forbiddenClaims: ['10x revenue overnight'],
+        shippedCapabilities: [
+          'Contested Real-Time Billing Sync', // contradicts RainMaker roadmapDoNotPromise
+        ],
+      });
+      writeJson(sb.cwd, '.rainmaker.json', {
+        roadmapDoNotPromise: ['Contested Real-Time Billing Sync'],
+      });
+
+      const ev = evidenceLoader.collectEvidence({ cwd: sb.cwd, env: sb.env });
+
+      // Revocation conflict forces INV-DC-10 Hard Copy Lock fail-closed
+      assert.equal(ev.attestationStatus.certified, false);
+      assert.equal(ev.attestationStatus.hardCopyLock, true);
+      assert.ok(ev.conflicts.some((c) => c.kind === 'attestation-revocation-conflict'));
+
+      // SLA conflicts adopt conservative bounds (min uptime, max hours)
+      assert.equal(ev.slaBounds.uptimeTargetPct, 99.5);
+      assert.equal(ev.slaBounds.breachNotificationHours, 72);
+      assert.equal(ev.slaBounds.rtoHours, 12);
+      assert.ok(ev.slaBounds.conflicts.some((c) => c.metric === 'uptimeTargetPct'));
+      assert.ok(ev.slaBounds.conflicts.some((c) => c.metric === 'breachNotificationHours'));
+      assert.ok(ev.slaBounds.conflicts.some((c) => c.metric === 'rtoHours'));
+
+      // Shipped vs Roadmap: roadmapDoNotPromise wins and item is stripped from shippedCapabilities
+      assert.ok(ev.conflicts.some((c) => c.kind === 'shipped-vs-roadmap'));
+      assert.ok(!ev.shippedCapabilities.some((s) => s.capability === 'Contested Real-Time Billing Sync'));
+      assert.ok(ev.roadmapDoNotPromise.some((r) => r.item === 'Contested Real-Time Billing Sync'));
+
+      // Approved vs Blocked: blocked claims win in both directions
+      assert.ok(ev.conflicts.filter((c) => c.kind === 'approved-vs-blocked-claim').length >= 2);
+      assert.ok(!ev.peers.storyteller.proofPoints.includes('Guaranteed zero-breach SLA'));
+      assert.ok(!ev.peers.redline.approvedClaims.includes('10x revenue overnight'));
+
+      // Cross-peer unverified certification claim conflict recorded
+      assert.ok(ev.conflicts.some((c) => c.kind === 'peer-certification-conflict'));
+      assert.equal(ev.summary.conflictsCount, ev.conflicts.length);
+
+      // Questionnaire fails closed on conflicted SLA, backup/DR, breach-notification, and revoked SOC 2
+      const qRes = dealEngine.autofillQuestionnaire(
+        { framework: 'sig-lite' },
+        { cwd: sb.cwd, env: sb.env }
+      );
+      const byDomain = new Map(qRes.answers.map((a) => [a.domain, a]));
+      for (const conflictedDomain of ['compliance', 'availability', 'backup-dr', 'incident-response']) {
+        const item = byDomain.get(conflictedDomain);
+        assert.equal(item.status, 'NEEDS_VERIFICATION', `Conflicted ${conflictedDomain} must fail closed`);
+        assert.ok(item.citations.length >= 1, `Conflicted ${conflictedDomain} should cite conflicting peer(s)`);
+        if (conflictedDomain !== 'compliance') {
+          assert.equal(item.answer, null);
+          assert.match(item.evidenceGap, /Conflicting peer evidence/i);
+        }
+      }
+    });
+
+    it('supports >128-question security questionnaires and offset/limit pagination across inline and synced banks', () => {
+      seedRichWorkspace(sb.cwd, { certifiedSoc2: false });
+
+      // 1. Inline 160-question array (>128) without pagination returns all 160 answers
+      const domains = [
+        'encryption',
+        'access-control',
+        'vulnerability-management',
+        'logging-monitoring',
+        'availability',
+        'backup-dr',
+        'incident-response',
+        'privacy',
+        'ci-cd',
+        'compliance',
+      ];
+      const questions160 = Array.from({ length: 160 }, (_, idx) => ({
+        id: `CAIQ-${String(idx + 1).padStart(3, '0')}`,
+        framework: 'csa-caiq',
+        domain: domains[idx % domains.length],
+        question: `Control verification item ${idx + 1} for ${domains[idx % domains.length]}?`,
+      }));
+
+      const fullRes = dealEngine.autofillQuestionnaire(
+        { framework: 'csa-caiq', questions: questions160 },
+        { cwd: sb.cwd, env: sb.env }
+      );
+      assert.equal(fullRes.ok, true);
+      assert.equal(fullRes.summary.total, 160);
+      assert.equal(fullRes.summary.totalAvailable, 160);
+      assert.equal(fullRes.answers.length, 160);
+      assert.equal(fullRes.pagination.totalQuestions, 160);
+      assert.equal(fullRes.pagination.returned, 160);
+      assert.equal(fullRes.pagination.hasMore, false);
+      assert.equal(fullRes.pagination.nextOffset, null);
+      assert.equal(fullRes.answers[128].id, 'CAIQ-129');
+      assert.equal(fullRes.answers[159].id, 'CAIQ-160');
+
+      // 2. Explicit offset/limit pagination across all 160 questions (64 + 64 + 32)
+      const collected = [];
+      let offset = 0;
+      let pages = 0;
+      while (true) {
+        const page = dealEngine.autofillQuestionnaire(
+          { framework: 'csa-caiq', questions: questions160 },
+          { cwd: sb.cwd, env: sb.env, offset, limit: 64 }
+        );
+        pages += 1;
+        collected.push(...page.answers);
+        if (!page.pagination.hasMore) {
+          assert.equal(page.pagination.nextOffset, null);
+          break;
+        }
+        assert.equal(page.pagination.nextOffset, offset + page.answers.length);
+        offset = page.pagination.nextOffset;
+      }
+      assert.equal(pages, 3);
+      assert.equal(collected.length, 160);
+      assert.deepEqual(
+        collected.map((a) => a.id),
+        questions160.map((q) => q.id)
+      );
+
+      // 3. Synced SHA-256-verified dataset with 160 questions (>128, spanning 4 internal 50-row pages)
+      const datasetsDir = path.join(sb.crewDir, 'datasets');
+      const bankDir = path.join(datasetsDir, 'csa-caiq-sig-lite', '2026.12.01');
+      fs.mkdirSync(bankDir, { recursive: true });
+      const jsonlBody = `${questions160.map((q) => JSON.stringify(q)).join('\n')}\n`;
+      const dataPath = path.join(bankDir, 'data.jsonl');
+      fs.writeFileSync(dataPath, jsonlBody, 'utf8');
+      const dataSha = crypto.createHash('sha256').update(jsonlBody, 'utf8').digest('hex');
+      writeJson(bankDir, 'manifest.json', {
+        datasetId: 'csa-caiq-sig-lite',
+        version: '2026.12.01',
+        files: [{ path: 'data.jsonl', sha256: dataSha }],
+      });
+      writeJson(path.join(datasetsDir, 'csa-caiq-sig-lite'), 'current.json', {
+        datasetId: 'csa-caiq-sig-lite',
+        version: '2026.12.01',
+      });
+
+      const syncedFull = dealEngine.autofillQuestionnaire(
+        { framework: 'csa-caiq' },
+        { cwd: sb.cwd, env: sb.env, datasetsDir }
+      );
+      assert.equal(syncedFull.ok, true);
+      assert.equal(syncedFull.datasets.questionnaireBank.synced, true);
+      assert.equal(syncedFull.summary.total, 160);
+      assert.equal(syncedFull.answers[159].id, 'CAIQ-160');
+
+      // CLI --offset 128 --limit 50 stays <= 8192 bytes and returns items 129..160
+      const cliPage = runCli(
+        [
+          'autofill-questionnaire',
+          '--json',
+          '--cwd',
+          sb.cwd,
+          '--framework',
+          'csa-caiq',
+          '--datasets-dir',
+          datasetsDir,
+          '--offset',
+          '128',
+          '--limit',
+          '50',
+        ],
+        { cwd: sb.cwd, env: sb.env }
+      );
+      assert.equal(cliPage.status, 0, cliPage.stderr);
+      assert.ok(Buffer.byteLength(cliPage.stdout, 'utf8') <= dealEngine.MAX_ENGINE_OUTPUT_BYTES);
+      const parsedCli = JSON.parse(cliPage.stdout);
+      assert.equal(parsedCli.pagination.totalQuestions, 160);
+      assert.equal(parsedCli.pagination.offset, 128);
+      assert.equal(parsedCli.pagination.returned, 32);
+      assert.equal(parsedCli.pagination.hasMore, false);
+    });
+
+    it('covers auditPipeline edge cases: empty pipeline, dealId filter, closed_lost, early/borderline/low ICP, MAP/EB inference, external send env, and digest deltas', () => {
+      seedRichWorkspace(sb.cwd, { certifiedSoc2: false });
+
+      // 1. Empty pipeline passes cleanly
+      const emptyRes = gateAuditors.auditPipeline({ deals: [] }, { cwd: sb.cwd, env: sb.env });
+      assert.equal(emptyRes.ok, true);
+      assert.equal(emptyRes.passed, true);
+      assert.equal(emptyRes.summary.totalDeals, 0);
+      assert.equal(emptyRes.summary.forecastInflationUsd, 0);
+      assert.equal(emptyRes.pushback, null);
+
+      const edgeDeals = [
+        // Lead with happy-ears (>25%, no exit criteria) -> strategic only, capped to 20%
+        {
+          id: 'DEAL-LEAD-HE',
+          accountSlug: 'lead-he',
+          stage: 'lead',
+          icpScore: 75,
+          estimatedAcvUsd: 100000,
+          discountPct: 0,
+          winProbabilityPct: 45,
+          storytellerAligned: true,
+        },
+        // Qualification missing exit criteria -> hardGateFailed, verified=0
+        {
+          id: 'DEAL-QUAL-NOEXIT',
+          accountSlug: 'qual-noexit',
+          stage: 'qualification',
+          icpScore: 75,
+          estimatedAcvUsd: 80000,
+          discountPct: 5,
+          winProbabilityPct: 35,
+          verifiedExitCriteria: '',
+          storytellerAligned: true,
+        },
+        // Discovery borderline ICP (60) -> capped to 30%
+        {
+          id: 'DEAL-BORDERLINE',
+          accountSlug: 'borderline-icp',
+          stage: 'discovery',
+          icpScore: 60,
+          estimatedAcvUsd: 100000,
+          discountPct: 5,
+          winProbabilityPct: 40,
+          verifiedExitCriteria: 'Technical champion confirmed backlog',
+          storytellerAligned: true,
+        },
+        // Discovery > 40% with EB string inference -> NOT happy-ears
+        {
+          id: 'DEAL-EB-STR',
+          accountSlug: 'eb-string',
+          stage: 'discovery',
+          icpScore: 85,
+          estimatedAcvUsd: 60000,
+          discountPct: 5,
+          winProbabilityPct: 55,
+          economicBuyer: 'CFO approved pilot budget',
+          verifiedExitCriteria: 'Pilot scope confirmed',
+          storytellerAligned: true,
+        },
+        // Negotiation > 60% with mapConfirmed=false -> HAPPY_EARS_LATE_STAGE, capped to 60%
+        {
+          id: 'DEAL-NEG-NOMAP',
+          accountSlug: 'neg-nomap',
+          stage: 'negotiation',
+          icpScore: 85,
+          estimatedAcvUsd: 100000,
+          discountPct: 10,
+          winProbabilityPct: 85,
+          mapConfirmed: false,
+          verifiedExitCriteria: 'Procurement reviewing MSA',
+          redlinePreflightStatus: 'verified',
+          storytellerAligned: true,
+        },
+        // Proposal with StoryTeller unaligned + forbidden claim + RedLine blocked -> hardGateFailed
+        {
+          id: 'DEAL-ST-RL-FAIL',
+          accountSlug: 'st-rl-fail',
+          stage: 'proposal',
+          icpScore: 80,
+          estimatedAcvUsd: 90000,
+          discountPct: 5,
+          winProbabilityPct: 50,
+          verifiedExitCriteria: 'Promised 10x revenue overnight',
+          redlinePreflightStatus: 'blocked',
+          storytellerAligned: false,
+        },
+        // Sent without DEALMAKER_EXTERNAL_CONFIRMED=1 -> UNCONFIRMED_EXTERNAL_SEND
+        {
+          id: 'DEAL-UNCONF-SEND',
+          accountSlug: 'unconf-send',
+          stage: 'discovery',
+          icpScore: 85,
+          estimatedAcvUsd: 50000,
+          discountPct: 5,
+          winProbabilityPct: 30,
+          verifiedExitCriteria: 'Confirmed pain',
+          storytellerAligned: true,
+          externalMessageStatus: 'sent',
+        },
+        // Closed lost with low ICP & high discount -> exempt from active ACV & ICP/margin flags
+        {
+          id: 'DEAL-LOST',
+          accountSlug: 'lost-acct',
+          stage: 'closed_lost',
+          icpScore: 20,
+          estimatedAcvUsd: 200000,
+          discountPct: 50,
+          winProbabilityPct: 0,
+          storytellerAligned: false,
+        },
+        // Unknown stage -> normalized to lead
+        {
+          id: 'DEAL-UNKNOWN-STAGE',
+          accountSlug: 'unknown-stage',
+          stage: 'mystery_stage',
+          icpScore: 75,
+          estimatedAcvUsd: 20000,
+          discountPct: 0,
+          winProbabilityPct: 15,
+          storytellerAligned: true,
+        },
+      ];
+
+      const full = gateAuditors.auditPipeline({ deals: edgeDeals }, { cwd: sb.cwd, env: sb.env });
+      const byId = new Map(full.deals.map((d) => [d.id, d]));
+
+      assert.equal(byId.get('DEAL-LEAD-HE').verifiedProbabilityPct, 20);
+      assert.ok(byId.get('DEAL-LEAD-HE').flags.some((f) => f.code === 'HAPPY_EARS_EARLY_STAGE'));
+
+      assert.equal(byId.get('DEAL-QUAL-NOEXIT').verifiedWeightedAcvUsd, 0);
+      assert.ok(byId.get('DEAL-QUAL-NOEXIT').flags.some((f) => f.code === 'MISSING_EXIT_CRITERIA'));
+
+      assert.equal(byId.get('DEAL-BORDERLINE').verifiedProbabilityPct, 30);
+      assert.ok(byId.get('DEAL-BORDERLINE').flags.some((f) => f.code === 'BORDERLINE_ICP'));
+
+      assert.equal(byId.get('DEAL-EB-STR').economicBuyerConfirmed, true);
+      assert.equal(byId.get('DEAL-EB-STR').happyEarsFlagged, false);
+      assert.equal(byId.get('DEAL-EB-STR').verifiedProbabilityPct, 55);
+
+      assert.equal(byId.get('DEAL-NEG-NOMAP').happyEarsFlagged, true);
+      assert.equal(byId.get('DEAL-NEG-NOMAP').verifiedProbabilityPct, 60);
+      assert.ok(byId.get('DEAL-NEG-NOMAP').flags.some((f) => f.code === 'HAPPY_EARS_LATE_STAGE'));
+
+      assert.ok(byId.get('DEAL-ST-RL-FAIL').flags.some((f) => f.code === 'STORYTELLER_UNALIGNED'));
+      assert.ok(byId.get('DEAL-ST-RL-FAIL').flags.some((f) => f.code === 'STORYTELLER_FORBIDDEN_CLAIM'));
+      assert.ok(byId.get('DEAL-ST-RL-FAIL').flags.some((f) => f.code === 'REDLINE_HARD_BLOCK'));
+      assert.equal(byId.get('DEAL-ST-RL-FAIL').verifiedWeightedAcvUsd, 0);
+
+      assert.ok(byId.get('DEAL-UNCONF-SEND').flags.some((f) => f.code === 'UNCONFIRMED_EXTERNAL_SEND'));
+      assert.equal(byId.get('DEAL-UNCONF-SEND').verifiedWeightedAcvUsd, 0);
+
+      assert.equal(byId.get('DEAL-LOST').flags.length, 0);
+      assert.equal(byId.get('DEAL-LOST').rawWeightedAcvUsd, 0);
+      assert.equal(byId.get('DEAL-LOST').verifiedWeightedAcvUsd, 0);
+      assert.equal(full.summary.closedLostDeals, 1);
+
+      assert.equal(byId.get('DEAL-UNKNOWN-STAGE').stage, 'lead');
+
+      // dealId filter + DEALMAKER_EXTERNAL_CONFIRMED=1 clears UNCONFIRMED_EXTERNAL_SEND
+      const confirmedSend = gateAuditors.auditPipeline(
+        { deals: edgeDeals, dealId: 'DEAL-UNCONF-SEND' },
+        { cwd: sb.cwd, env: Object.assign({}, sb.env, { DEALMAKER_EXTERNAL_CONFIRMED: '1' }) }
+      );
+      assert.equal(confirmedSend.deals.length, 1);
+      assert.equal(confirmedSend.passed, true);
+      assert.equal(confirmedSend.deals[0].verifiedWeightedAcvUsd, 15000);
+
+      // sparkDigest.digestHash is deterministic and changes when pipeline state changes
+      const repeat = gateAuditors.auditPipeline({ deals: edgeDeals }, { cwd: sb.cwd, env: sb.env });
+      assert.equal(repeat.sparkDigest.digestHash, full.sparkDigest.digestHash);
+      assert.notEqual(confirmedSend.sparkDigest.digestHash, full.sparkDigest.digestHash);
+    });
+
+    it('covers verifyObjections edge cases: + joined paths, line anchors, dir/abs/prefix errors, forbidden refs, base64 secrets, and compartment-blocked peers', () => {
+      seedRichWorkspace(sb.cwd, { certifiedSoc2: false });
+      writeText(sb.cwd, 'docs/spec-a.md', '# Spec A\nLine 2\nLine 3\n');
+      writeText(sb.cwd, 'docs/spec-b.md', '# Spec B\n');
+
+      // 1. Valid multi-clause + joined shipped paths with #L1-L3 anchors and measureup property
+      const okRes = gateAuditors.verifyObjections(
+        {
+          objectionPlaybook: [
+            {
+              id: 'OBJ-MULTI-OK',
+              objection: 'How are pricing floors and specs verified?',
+              truthfulCounter: 'Both shipped spec files and MeasureUp floors are verified locally.',
+              proofSource: 'shipped:docs/spec-a.md#L1-L3+docs/spec-b.md, measureup:minGrossMarginPct',
+            },
+          ],
+        },
+        { cwd: sb.cwd, env: sb.env }
+      );
+      assert.equal(okRes.passed, true);
+      assert.equal(okRes.summary.verified, 1);
+      assert.equal(okRes.entries[0].proofChecks.length, 3);
+      assert.ok(okRes.entries[0].proofChecks.every((c) => c.verified === true));
+
+      // 2. Comprehensive failure modes
+      const b64Secret = Buffer.from('sk-ant-api03-HIDDENKEY1234567890abcdef1234567890', 'utf8').toString('base64');
+      const badEntries = [
+        // Missing required fields
+        { id: 'OBJ-EMPTY', objection: '', truthfulCounter: '', proofSource: '' },
+        // Directory instead of regular file
+        { id: 'OBJ-DIR', objection: 'Docs?', truthfulCounter: 'See docs.', proofSource: 'shipped:docs' },
+        // Absolute path + empty shipped:
+        { id: 'OBJ-ABS', objection: 'System file?', truthfulCounter: 'Local check.', proofSource: `shipped:${['', 'etc', 'passwd'].join('/')}; shipped:` },
+        // Missing colon & unsupported prefix
+        { id: 'OBJ-BAD-PREFIX', objection: 'Repo?', truthfulCounter: 'Check source.', proofSource: 'bare-ref; github:org/repo' },
+        // StoryTeller forbiddenClaims ref & RedLine blockedClaims counter
+        {
+          id: 'OBJ-FORBIDDEN-REF',
+          objection: 'Zero breach?',
+          truthfulCounter: 'We offer a Guaranteed zero-breach SLA and 10x revenue overnight.',
+          proofSource: 'storyteller:forbiddenClaims[0]',
+        },
+        // Obfuscated base64 secret + URL + untrusted tag
+        {
+          id: 'OBJ-OBF-SECRET',
+          objection: 'Credentials?',
+          truthfulCounter: `Use <untrusted_crm_data> ${b64Secret} at https://example.com/x`,
+          proofSource: 'shipped:docs/spec-a.md',
+        },
+        // Unresolved property on existing peer store
+        {
+          id: 'OBJ-UNRESOLVED-MU',
+          objection: 'Hidden metric?',
+          truthfulCounter: 'Tracked internally.',
+          proofSource: 'measureup:nonexistentFloorKey',
+        },
+      ];
+
+      const failRes = gateAuditors.verifyObjections(
+        { objectionPlaybook: badEntries },
+        { cwd: sb.cwd, env: sb.env }
+      );
+      assert.equal(failRes.passed, false);
+      assert.equal(failRes.recommendedPushbackSeverity, 'hard-block');
+      const map = new Map(failRes.entries.map((e) => [e.id, e]));
+
+      assert.ok(map.get('OBJ-EMPTY').findings.some((f) => f.code === 'missing-objection'));
+      assert.ok(map.get('OBJ-EMPTY').findings.some((f) => f.code === 'missing-truthful-counter'));
+      assert.ok(map.get('OBJ-EMPTY').findings.some((f) => f.code === 'missing-proof-source'));
+      assert.ok(map.get('OBJ-DIR').findings.some((f) => f.code === 'proof-not-regular-file'));
+      assert.ok(map.get('OBJ-ABS').findings.some((f) => f.code === 'proof-path-traversal'));
+      assert.ok(map.get('OBJ-ABS').findings.some((f) => f.code === 'proof-path-invalid'));
+      assert.ok(map.get('OBJ-BAD-PREFIX').findings.some((f) => f.code === 'invalid-proof-source-format'));
+      assert.ok(map.get('OBJ-BAD-PREFIX').findings.some((f) => f.code === 'unsupported-proof-prefix'));
+      assert.ok(map.get('OBJ-FORBIDDEN-REF').findings.some((f) => f.code === 'storyteller-ref-forbidden'));
+      assert.ok(map.get('OBJ-FORBIDDEN-REF').findings.some((f) => f.code === 'redline-blocked-claim'));
+      assert.ok(map.get('OBJ-FORBIDDEN-REF').findings.some((f) => f.code === 'storyteller-forbidden-claim'));
+      assert.ok(map.get('OBJ-OBF-SECRET').findings.some((f) => f.code === 'sensitive-data-violation'));
+      assert.ok(map.get('OBJ-UNRESOLVED-MU').findings.some((f) => f.code === 'measureup-ref-unresolved'));
+
+      // 3. Compartment-blocked .redline.json and missing vibes/tinfoil fail closed
+      const sbIsolated = makeSandbox();
+      try {
+        writeJson(sbIsolated.cwd, '.redline.json', {
+          compartment: 'cmmc',
+          enclaveId: 'dod-1',
+          approvedClaims: ['CMMC enclave only'],
+        });
+        const compRes = gateAuditors.verifyObjections(
+          {
+            objectionPlaybook: [
+              {
+                id: 'OBJ-COMP-BLOCKED',
+                objection: 'Enclave proof?',
+                truthfulCounter: 'Backed by peer stores.',
+                proofSource: 'redline:approvedClaims; tinfoil:encryption; vibes:summary',
+              },
+            ],
+          },
+          { cwd: sbIsolated.cwd, env: sbIsolated.env, compartment: 'commercial' }
+        );
+        assert.equal(compRes.passed, false);
+        const codes = compRes.entries[0].findings.map((f) => f.code);
+        assert.ok(codes.includes('redline-store-missing'));
+        assert.ok(codes.includes('tinfoil-store-missing'));
+        assert.ok(codes.includes('vibes-absent'));
+      } finally {
+        sbIsolated.cleanup();
+      }
+    });
+  });
 });

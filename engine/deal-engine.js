@@ -94,6 +94,7 @@ const {
 
 const ENGINE_VERSION = '1.0.0';
 const MAX_ENGINE_OUTPUT_BYTES = 8192;
+const MAX_QUESTIONNAIRE_QUESTIONS = 1000;
 const LOCAL_EXPORT_DIR = '.local';
 const EXTERNAL_MESSAGE_LOCK = 'draft-only';
 const EXTERNAL_SEND_POLICY = 'confirm-always';
@@ -248,7 +249,7 @@ function buildDatasetOptions(options = {}, input = {}, evidence = null) {
   };
 }
 
-function loadDatasetRecordsPaged(queryFn, baseOpts, maxRecords = 128) {
+function loadDatasetRecordsPaged(queryFn, baseOpts, maxRecords = MAX_QUESTIONNAIRE_QUESTIONS) {
   const pageSize = 50;
   let offset = 0;
   let firstMeta = null;
@@ -1102,11 +1103,13 @@ function calcTco(input = {}, options = {}) {
     pilotFeeUsd = 0;
   }
 
-  const year1TotalCostUsd = round2(
-    annualConversionAcvUsd + implementationFeeUsd + (pilotCreditedToAnnual ? 0 : pilotFeeUsd)
+  const oneTimeFeesUsd = round2(
+    implementationFeeUsd + (pilotCreditedToAnnual ? 0 : pilotFeeUsd)
   );
+  const recurringAnnualCostUsd = annualConversionAcvUsd;
+  const year1TotalCostUsd = round2(recurringAnnualCostUsd + oneTimeFeesUsd);
   const totalContractValueUsd = round2(
-    annualConversionAcvUsd * termYears + implementationFeeUsd + (pilotCreditedToAnnual ? 0 : pilotFeeUsd)
+    recurringAnnualCostUsd * termYears + oneTimeFeesUsd
   );
 
   // Compute gross margin using explicit cogsUsd if provided, else MeasureUp baseGrossMarginPct
@@ -1152,6 +1155,7 @@ function calcTco(input = {}, options = {}) {
   }
 
   const year1NetBenefitUsd = round2(annualBuyerValueUsd - year1TotalCostUsd);
+  const recurringAnnualNetBenefitUsd = round2(annualBuyerValueUsd - recurringAnnualCostUsd);
   const multiYearBenefitUsd = round2(annualBuyerValueUsd * termYears - totalContractValueUsd);
   const roiMultiple =
     year1TotalCostUsd > 0 && annualBuyerValueUsd > 0
@@ -1161,10 +1165,51 @@ function calcTco(input = {}, options = {}) {
     year1TotalCostUsd > 0 && annualBuyerValueUsd > 0
       ? round2(((annualBuyerValueUsd - year1TotalCostUsd) / year1TotalCostUsd) * 100)
       : 0;
-  const paybackMonths =
-    annualBuyerValueUsd > 0 && year1TotalCostUsd > 0
-      ? round2((year1TotalCostUsd / annualBuyerValueUsd) * 12)
-      : null;
+  const multiYearRoiMultiple =
+    totalContractValueUsd > 0 && annualBuyerValueUsd > 0
+      ? round2((annualBuyerValueUsd * termYears) / totalContractValueUsd)
+      : 0;
+  const multiYearRoiPct =
+    totalContractValueUsd > 0 && annualBuyerValueUsd > 0
+      ? round2(((annualBuyerValueUsd * termYears - totalContractValueUsd) / totalContractValueUsd) * 100)
+      : 0;
+
+  // Payback math:
+  // - Year 1 (<= 12 mo): recovers Year 1 upfront cost (recurring ACV + one-time fees) linearly at V/12 per month.
+  // - Year 2+ (> 12 mo): one-time fees (implementationFeeUsd + non-credited pilotFeeUsd) are NOT repeated in Year 2+;
+  //   remaining Year 1 deficit is recovered from recurring Year 2+ net annual cashflow (V - recurringAnnualCostUsd).
+  // - If V <= recurringAnnualCostUsd while V < year1TotalCostUsd, the deal never pays back (paybackMonths = null).
+  let paybackMonths = null;
+  let neverPaysBack = false;
+  if (annualBuyerValueUsd > 0 && year1TotalCostUsd > 0) {
+    if (annualBuyerValueUsd >= year1TotalCostUsd) {
+      paybackMonths = round2((year1TotalCostUsd / annualBuyerValueUsd) * 12);
+    } else if (annualBuyerValueUsd > recurringAnnualCostUsd) {
+      const year1DeficitUsd = year1TotalCostUsd - annualBuyerValueUsd;
+      const recurringNetAnnualUsd = annualBuyerValueUsd - recurringAnnualCostUsd;
+      paybackMonths = round2(12 + (year1DeficitUsd / recurringNetAnnualUsd) * 12);
+    } else {
+      paybackMonths = null;
+      neverPaysBack = true;
+    }
+  }
+
+  const annualCashflows = [];
+  for (let year = 1; year <= termYears; year += 1) {
+    const annualCostUsd = year === 1 ? year1TotalCostUsd : recurringAnnualCostUsd;
+    const cumulativeCostUsd = round2(recurringAnnualCostUsd * year + oneTimeFeesUsd);
+    const cumulativeBuyerValueUsd = round2(annualBuyerValueUsd * year);
+    annualCashflows.push({
+      year,
+      annualCostUsd,
+      annualBuyerValueUsd,
+      annualNetCashflowUsd: round2(annualBuyerValueUsd - annualCostUsd),
+      cumulativeCostUsd,
+      cumulativeBuyerValueUsd,
+      cumulativeNetCashflowUsd: round2(cumulativeBuyerValueUsd - cumulativeCostUsd),
+    });
+  }
+
   const pilotProjectedValueUsd = round2(annualBuyerValueUsd * (pilotDays / 365));
   const pilotRoiMultiple =
     pilotFeeUsd > 0 && pilotProjectedValueUsd > 0
@@ -1256,6 +1301,9 @@ function calcTco(input = {}, options = {}) {
   if (annualBuyerValueUsd === 0 && year1TotalCostUsd > 0) {
     warnings.push('No quantified buyer value provided; complete discovery quantification before issuing proposal.');
   }
+  if (neverPaysBack) {
+    warnings.push('Quantified annual buyer value does not exceed recurring annual cost; deal never reaches payback.');
+  }
 
   const allViolations = [
     ...measureUpRes.violations,
@@ -1291,6 +1339,8 @@ function calcTco(input = {}, options = {}) {
       pilotFeeUsd,
       pilotCreditedToAnnual,
       implementationFeeUsd,
+      oneTimeFeesUsd,
+      recurringAnnualCostUsd,
       termYears,
       year1TotalCostUsd,
       totalContractValueUsd,
@@ -1300,12 +1350,17 @@ function calcTco(input = {}, options = {}) {
     roi: {
       annualBuyerValueUsd,
       year1NetBenefitUsd,
+      recurringAnnualNetBenefitUsd,
       multiYearBenefitUsd,
       roiMultiple,
       roiPct,
+      multiYearRoiMultiple,
+      multiYearRoiPct,
       paybackMonths,
+      neverPaysBack,
       pilotProjectedValueUsd,
       pilotRoiMultiple,
+      annualCashflows,
     },
     measureUpCheck: {
       passed: measureUpRes.passed,
@@ -1751,9 +1806,20 @@ function answerSingleQuestion(q, framework, evidence, rubricCtx = null) {
     });
   }
 
-  // 2. Availability / Uptime SLA & Support Response — never invent SLAs
+  // 2. Availability / Uptime SLA & Support Response — never invent SLAs or gloss over peer conflicts
   if (topic === 'sla-uptime') {
     const sla = evidence.slaBounds;
+    const slaConflicts = Array.isArray(sla.conflicts)
+      ? sla.conflicts.filter((c) => c.metric === 'uptimeTargetPct' || c.metric === 'supportResponseHours')
+      : [];
+    if (slaConflicts.length > 0) {
+      return finalize({
+        status: 'NEEDS_VERIFICATION',
+        answer: null,
+        citations: uniqueSources(slaConflicts.flatMap((c) => c.sources || [])),
+        evidenceGap: slaConflicts.map((c) => c.detail).join(' | '),
+      });
+    }
     const parts = [];
     if (sla.uptimeTargetPct !== null) {
       parts.push(`Documented uptime target: ${sla.uptimeTargetPct}%`);
@@ -1778,9 +1844,20 @@ function answerSingleQuestion(q, framework, evidence, rubricCtx = null) {
     });
   }
 
-  // 3. Backup / DR / RTO / RPO — never invent RTO/RPO
+  // 3. Backup / DR / RTO / RPO — never invent RTO/RPO or gloss over peer conflicts
   if (topic === 'backup-dr') {
     const sla = evidence.slaBounds;
+    const drConflicts = Array.isArray(sla.conflicts)
+      ? sla.conflicts.filter((c) => c.metric === 'rtoHours' || c.metric === 'rpoHours')
+      : [];
+    if (drConflicts.length > 0) {
+      return finalize({
+        status: 'NEEDS_VERIFICATION',
+        answer: null,
+        citations: uniqueSources(drConflicts.flatMap((c) => c.sources || [])),
+        evidenceGap: drConflicts.map((c) => c.detail).join(' | '),
+      });
+    }
     const parts = [];
     const cites = [];
     if (evidence.peers.infrasmith && evidence.peers.infrasmith.backupPolicy) {
@@ -1819,9 +1896,20 @@ function answerSingleQuestion(q, framework, evidence, rubricCtx = null) {
     });
   }
 
-  // 4. Incident & Breach Notification Window — never invent hours
+  // 4. Incident & Breach Notification Window — never invent hours or gloss over peer conflicts
   if (topic === 'breach-notification') {
     const sla = evidence.slaBounds;
+    const breachConflicts = Array.isArray(sla.conflicts)
+      ? sla.conflicts.filter((c) => c.metric === 'breachNotificationHours')
+      : [];
+    if (breachConflicts.length > 0) {
+      return finalize({
+        status: 'NEEDS_VERIFICATION',
+        answer: null,
+        citations: uniqueSources(breachConflicts.flatMap((c) => c.sources || [])),
+        evidenceGap: breachConflicts.map((c) => c.detail).join(' | '),
+      });
+    }
     if (sla.breachNotificationHours !== null) {
       const relevantItems = sla.items.filter((i) => i.metric === 'breachNotificationHours');
       const cites = relevantItems.length > 0 ? relevantItems.map((i) => i.source) : sla.sources;
@@ -2121,7 +2209,7 @@ function autofillQuestionnaire(input = {}, options = {}) {
   const bankLoad = loadDatasetRecordsPaged(
     queryQuestionnaireBank,
     Object.assign({}, dsOpts, { framework }),
-    128
+    MAX_QUESTIONNAIRE_QUESTIONS
   );
   if (!bankLoad.ok) {
     const err = bankLoad.errorResult;
@@ -2140,7 +2228,7 @@ function autofillQuestionnaire(input = {}, options = {}) {
     };
   }
 
-  const rubricLoad = loadDatasetRecordsPaged(queryComplianceRubrics, dsOpts, 200);
+  const rubricLoad = loadDatasetRecordsPaged(queryComplianceRubrics, dsOpts, 500);
   if (!rubricLoad.ok) {
     const err = rubricLoad.errorResult;
     return {
@@ -2187,7 +2275,7 @@ function autofillQuestionnaire(input = {}, options = {}) {
 
   let rawQuestions;
   if (Array.isArray(data.questions) && data.questions.length > 0) {
-    rawQuestions = data.questions.slice(0, 128).map((q, idx) => {
+    rawQuestions = data.questions.slice(0, MAX_QUESTIONNAIRE_QUESTIONS).map((q, idx) => {
       const normalizedQ =
         typeof q === 'string'
           ? { id: `Q-${String(idx + 1).padStart(2, '0')}`, question: q }
@@ -2227,13 +2315,30 @@ function autofillQuestionnaire(input = {}, options = {}) {
     });
   }
 
-  const answers = rawQuestions.map((q) => answerSingleQuestion(q, framework, evidence, rubricCtx));
+  const totalAvailableQuestions = rawQuestions.length;
+  const rawOffset = options.offset !== undefined ? options.offset : data.offset;
+  const rawLimit = options.limit !== undefined ? options.limit : data.limit;
+  const parsedOffset =
+    rawOffset !== undefined && rawOffset !== null && Number.isFinite(Number(rawOffset))
+      ? Math.max(0, Math.floor(Number(rawOffset)))
+      : 0;
+  const parsedLimit =
+    rawLimit !== undefined && rawLimit !== null && Number.isFinite(Number(rawLimit)) && Number(rawLimit) > 0
+      ? Math.min(MAX_QUESTIONNAIRE_QUESTIONS, Math.floor(Number(rawLimit)))
+      : null;
+  const pagedQuestions =
+    parsedLimit !== null
+      ? rawQuestions.slice(parsedOffset, parsedOffset + parsedLimit)
+      : rawQuestions.slice(parsedOffset);
+
+  const answers = pagedQuestions.map((q) => answerSingleQuestion(q, framework, evidence, rubricCtx));
   const answeredCount = answers.filter((a) => a.status === 'ANSWERED').length;
   const needsVerificationCount = answers.filter((a) => a.status === 'NEEDS_VERIFICATION').length;
   const hardCopyLockCount = answers.filter((a) => a.hardCopyLockApplied).length;
   const rubricMappedCount = answers.filter(
     (a) => Array.isArray(a.rubricControlIds) && a.rubricControlIds.length > 0
   ).length;
+  const hasMoreQuestions = parsedOffset + answers.length < totalAvailableQuestions;
 
   const result = {
     ok: true,
@@ -2246,6 +2351,14 @@ function autofillQuestionnaire(input = {}, options = {}) {
     certified: evidence.attestationStatus.certified,
     hardCopyLock: evidence.attestationStatus.hardCopyLock,
     recommendedCopy: HARD_COPY_LOCK_RECOMMENDATION,
+    pagination: {
+      totalQuestions: totalAvailableQuestions,
+      offset: parsedOffset,
+      limit: parsedLimit,
+      returned: answers.length,
+      hasMore: hasMoreQuestions,
+      nextOffset: hasMoreQuestions ? parsedOffset + answers.length : null,
+    },
     datasets: {
       questionnaireBank: {
         datasetId: 'csa-caiq-sig-lite',
@@ -2270,10 +2383,12 @@ function autofillQuestionnaire(input = {}, options = {}) {
     },
     summary: {
       total: answers.length,
+      totalAvailable: totalAvailableQuestions,
       answered: answeredCount,
       needsVerification: needsVerificationCount,
       hardCopyLockAppliedCount: hardCopyLockCount,
       rubricMappedCount,
+      conflictsCount: Array.isArray(evidence.conflicts) ? evidence.conflicts.length : 0,
       sourcesUsed: uniqueSources(answers.flatMap((a) => a.citations)),
     },
     answers,
@@ -2639,7 +2754,7 @@ function renderProposalMarkdown(doc) {
     `| Effective Gross Margin | ${p.grossMarginPct}% (MeasureUp floor >= ${mu.minGrossMarginPct}%) |`,
     `| Quantified Annual Buyer Value | $${r.annualBuyerValueUsd.toLocaleString('en-US')} |`,
     `| Year 1 ROI Multiple | ${r.roiMultiple}x (${r.roiPct}%) |`,
-    `| Estimated Payback | ${r.paybackMonths !== null ? `${r.paybackMonths} months` : 'NEEDS_VERIFICATION'} |`,
+    `| Estimated Payback | ${r.paybackMonths !== null ? `${r.paybackMonths} months` : (r.neverPaysBack ? 'Never (negative/zero recurring net benefit)' : 'NEEDS_VERIFICATION')} |`,
     `| MeasureUp Margin Pre-Flight | ${mu.passed ? 'PASS' : `BLOCKED (${mu.violations.join('; ')})`} |`,
     '',
     '## 6. Security & Compliance Readiness Appendix (`INV-DC-10`)',
@@ -3678,6 +3793,7 @@ if (require.main === module) {
 module.exports = {
   ENGINE_VERSION,
   MAX_ENGINE_OUTPUT_BYTES,
+  MAX_QUESTIONNAIRE_QUESTIONS,
   LOCAL_EXPORT_DIR,
   EXTERNAL_MESSAGE_LOCK,
   EXTERNAL_SEND_POLICY,

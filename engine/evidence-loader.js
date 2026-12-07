@@ -22,6 +22,7 @@ const path = require('node:path');
 const {
   DEFAULT_MAX_CONFIG_BYTES,
   isPlainObject,
+  dirCycleKey,
   assertNotSymlinkIfExists,
   assertNoSymlinksUnderRoot,
   readBoundedFileIfExistsNoFollow,
@@ -53,9 +54,56 @@ const CERTIFICATION_CLAIM_RE =
   /\b((?:SOC\s*2(?:\s*Type\s*(?:I{1,2}|1|2))?|CMMC(?:\s*2\.0)?(?:\s*Level\s*[1-3])?|HIPAA|ISO(?:\/IEC)?[\s-]*27001|PCI[\s-]*DSS|FedRAMP(?:\s*(?:Low|Moderate|High))?)\s+(?:certified|certification|compliant(?:\s+certification)?|authorized|accredited))\b/gi;
 
 const MAX_EVIDENCE_FILE_BYTES = 256 * 1024; // 256 KiB cap for vetted repo text files
+const MAX_TOTAL_EVIDENCE_BYTES = 4 * 1024 * 1024; // 4 MiB aggregate scan cap across repo files
+const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_WORKFLOW_FILES = 16;
 const MAX_IAC_FILES = 24;
+const MAX_IAC_DEPTH = 2;
 const MAX_FACTS = 256;
+const MAX_EVIDENCE_LINE_LENGTH = 4096;
+
+const SKIP_EVIDENCE_FILENAMES = new Set([
+  'package-lock.json',
+  'npm-shrinkwrap.json',
+  'yarn.lock',
+  'pnpm-lock.yaml',
+  'bun.lockb',
+  'bun.lock',
+  'cargo.lock',
+  'poetry.lock',
+  'pipfile.lock',
+  'composer.lock',
+  'gemfile.lock',
+  'go.sum',
+  'flake.lock',
+]);
+
+// Pre-compiled global variants of ledger SENSITIVE_PATTERNS (avoid per-call RegExp recompilation)
+const SENSITIVE_GLOBAL_PATTERNS = SENSITIVE_PATTERNS.map((rule) => {
+  const flags = rule.re.flags.includes('g') ? rule.re.flags : `${rule.re.flags}g`;
+  return { name: rule.name, re: new RegExp(rule.re.source, flags) };
+});
+
+function isBinaryOrMinifiedText(content, { checkMinified = true } = {}) {
+  if (typeof content !== 'string' || !content) return null;
+  const sampleEnd = Math.min(content.length, 8192);
+  if (content.indexOf('\u0000') !== -1 && content.indexOf('\u0000') < sampleEnd) {
+    return 'binary-skipped';
+  }
+  if (checkMinified) {
+    let lineStart = 0;
+    while (lineStart < content.length) {
+      const nl = content.indexOf('\n', lineStart);
+      const lineEnd = nl === -1 ? content.length : nl;
+      if (lineEnd - lineStart > MAX_EVIDENCE_LINE_LENGTH) {
+        return 'minified-skipped';
+      }
+      if (nl === -1) break;
+      lineStart = nl + 1;
+    }
+  }
+  return null;
+}
 
 const PEER_STORE_SPECS = Object.freeze({
   redline: '.redline.json',
@@ -186,16 +234,16 @@ function sanitizeText(text, { preserveNewlines = false, counter = null, maxLengt
   }
 
   // Secondary scrub pass covering all ledger SENSITIVE_PATTERNS (e.g. sendgrid-key, /tmp, /etc, ~/).
-  for (const rule of SENSITIVE_PATTERNS) {
-    const flags = rule.re.flags.includes('g') ? rule.re.flags : `${rule.re.flags}g`;
-    const re = new RegExp(rule.re.source, flags);
-    out = out.replace(re, (match) => {
+  for (const rule of SENSITIVE_GLOBAL_PATTERNS) {
+    rule.re.lastIndex = 0;
+    out = out.replace(rule.re, (match) => {
       if (counter) counter.count += 1;
       if (/^[\s"'(=:,[\]]/.test(match)) {
         return `${match[0]}[REDACTED]`;
       }
       return '[REDACTED]';
     });
+    rule.re.lastIndex = 0;
   }
 
   // Final fail-closed multi-view gate (catches unicode/percent/base64 obfuscated secrets/PII).
@@ -251,7 +299,7 @@ function normalizeFrameworkName(name) {
     const m = s.match(/(low|moderate|high)$/);
     return m ? `fedramp-${m[1]}` : 'fedramp';
   }
-  return s.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return s.replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').replace(/(?<!-)-+$/, '');
 }
 
 /**
@@ -535,11 +583,11 @@ function applyHardCopyLock(text, evidenceOrStatus) {
     const claim = match[1];
     const prefixStart = Math.max(0, match.index - 24);
     const before = raw.slice(prefixStart, match.index).toLowerCase();
-    const isNegated = /\b(?:not|no|never|without|avoid|cannot claim|don't claim)\s+$/.test(before);
+    const isNegated = /\b(?:not|no|never|without|avoid|cannot claim|don't claim)(?<!\s)\s+$/.test(before);
     if (isNegated) continue;
 
     const frameworkPart = claim.replace(
-      /\s+(?:certified|certification|compliant(?:\s+certification)?|authorized|accredited)$/i,
+      /(?<!\s)\s+(?:certified|certification|compliant(?:\s+certification)?|authorized|accredited)$/i,
       ''
     );
     if (!isFrameworkCertified(evidenceOrStatus, frameworkPart)) {
@@ -698,14 +746,16 @@ function listWorkflowFilesSafe(resolvedRoot, rejectedSources, strictSymlinks) {
 
 function isVettedIacFileName(name) {
   const lower = String(name || '').toLowerCase();
+  if (SKIP_EVIDENCE_FILENAMES.has(lower) || lower.includes('.min.')) return false;
   if (VETTED_IAC_FILENAMES.has(lower)) return true;
   if (lower.endsWith('.tf') || lower.endsWith('.bicep')) return true;
   if (/^dockerfile\.[a-z0-9._-]+$/i.test(name)) return true;
   return false;
 }
 
-function listVettedIacFilesSafe(resolvedRoot, rejectedSources, strictSymlinks) {
+function listVettedIacFilesSafe(resolvedRoot, rejectedSources, strictSymlinks, { deadlineMs = 0 } = {}) {
   const found = [];
+  const seenDirs = new Set();
 
   // 1. Scan workspace root for root-level IaC manifests & Dockerfile.*
   try {
@@ -714,6 +764,7 @@ function listVettedIacFilesSafe(resolvedRoot, rejectedSources, strictSymlinks) {
     );
     for (const entry of rootEntries) {
       if (found.length >= MAX_IAC_FILES) break;
+      if (deadlineMs > 0 && Date.now() >= deadlineMs) break;
       if (!isVettedIacFileName(entry.name)) continue;
       if (entry.isSymbolicLink()) {
         rejectedSources.push({ source: entry.name, reason: 'symlink-rejected' });
@@ -730,9 +781,10 @@ function listVettedIacFilesSafe(resolvedRoot, rejectedSources, strictSymlinks) {
     if (strictSymlinks && classifyReadError(err) === 'symlink-rejected') throw err;
   }
 
-  // 2. Scan shallow vetted IaC directories (depth <= 2)
+  // 2. Scan shallow vetted IaC directories (depth <= MAX_IAC_DEPTH) with (dev, ino) cycle detection
   for (const dirName of VETTED_IAC_DIRS) {
     if (found.length >= MAX_IAC_FILES) break;
+    if (deadlineMs > 0 && Date.now() >= deadlineMs) break;
     const dirAbs = path.join(resolvedRoot, dirName);
     let dirStat;
     try {
@@ -749,6 +801,7 @@ function listVettedIacFilesSafe(resolvedRoot, rejectedSources, strictSymlinks) {
 
     const queue = [{ abs: dirAbs, rel: dirName, depth: 0 }];
     while (queue.length > 0 && found.length < MAX_IAC_FILES) {
+      if (deadlineMs > 0 && Date.now() >= deadlineMs) break;
       const current = queue.shift();
       let curStat;
       try {
@@ -762,6 +815,14 @@ function listVettedIacFilesSafe(resolvedRoot, rejectedSources, strictSymlinks) {
         continue;
       }
       if (!curStat || !curStat.isDirectory()) continue;
+      const cycleKey = dirCycleKey(curStat);
+      if (cycleKey) {
+        if (seenDirs.has(cycleKey)) {
+          rejectedSources.push({ source: current.rel, reason: 'directory-cycle' });
+          continue;
+        }
+        seenDirs.add(cycleKey);
+      }
       let entries = [];
       try {
         entries = fs.readdirSync(current.abs, { withFileTypes: true }).sort((a, b) =>
@@ -772,7 +833,9 @@ function listVettedIacFilesSafe(resolvedRoot, rejectedSources, strictSymlinks) {
       }
       for (const entry of entries) {
         if (found.length >= MAX_IAC_FILES) break;
-        if (SKIP_SCAN_DIRS.has(entry.name) || entry.name.startsWith('.')) continue;
+        if (deadlineMs > 0 && Date.now() >= deadlineMs) break;
+        const lowerName = entry.name.toLowerCase();
+        if (SKIP_SCAN_DIRS.has(entry.name) || entry.name.startsWith('.') || SKIP_EVIDENCE_FILENAMES.has(lowerName) || lowerName.includes('.min.')) continue;
         const childRel = `${current.rel}/${entry.name}`;
         const childAbs = path.join(current.abs, entry.name);
         if (entry.isSymbolicLink()) {
@@ -782,7 +845,7 @@ function listVettedIacFilesSafe(resolvedRoot, rejectedSources, strictSymlinks) {
           }
           continue;
         }
-        if (entry.isDirectory() && current.depth < 1) {
+        if (entry.isDirectory() && current.depth + 1 < MAX_IAC_DEPTH) {
           queue.push({ abs: childAbs, rel: childRel, depth: current.depth + 1 });
         } else if (
           entry.isFile() &&
@@ -848,7 +911,27 @@ function collectEvidence(options = {}) {
     now = new Date(),
     strictSymlinks = false,
     maxFileBytes = MAX_EVIDENCE_FILE_BYTES,
+    maxTotalBytes = MAX_TOTAL_EVIDENCE_BYTES,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
   } = options || {};
+
+  const resolvedTimeoutMs =
+    Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) >= 0 ? Math.floor(Number(timeoutMs)) : DEFAULT_TIMEOUT_MS;
+  const deadlineMs = resolvedTimeoutMs > 0 ? Date.now() + resolvedTimeoutMs : 0;
+  const resolvedMaxTotalBytes =
+    Number.isFinite(Number(maxTotalBytes)) && Number(maxTotalBytes) > 0
+      ? Math.floor(Number(maxTotalBytes))
+      : MAX_TOTAL_EVIDENCE_BYTES;
+  let totalBytesScanned = 0;
+  let timedOut = false;
+
+  const isDeadlineExceeded = () => {
+    if (deadlineMs > 0 && Date.now() >= deadlineMs) {
+      timedOut = true;
+      return true;
+    }
+    return false;
+  };
 
   const resolvedRoot = path.resolve(cwd || process.cwd());
   const rootStat = assertNotSymlinkIfExists(resolvedRoot, 'workspace root');
@@ -1831,6 +1914,22 @@ function collectEvidence(options = {}) {
     }
 
     if (!fileRes.exists) continue;
+    if (isDeadlineExceeded()) {
+      rejectedSources.push({ source: spec.relPath, reason: 'timeout-exceeded' });
+      break;
+    }
+    if (totalBytesScanned + fileRes.bytes > resolvedMaxTotalBytes) {
+      rejectedSources.push({ source: spec.relPath, reason: 'total-bytes-exceeded' });
+      continue;
+    }
+    const skipReason = isBinaryOrMinifiedText(fileRes.content, {
+      checkMinified: spec.category !== 'package-manifest',
+    });
+    if (skipReason) {
+      rejectedSources.push({ source: spec.relPath, reason: skipReason });
+      continue;
+    }
+    totalBytesScanned += fileRes.bytes;
     repoFiles.push({
       path: fileRes.relPath,
       category: spec.category,
@@ -1992,8 +2091,14 @@ function collectEvidence(options = {}) {
   }
 
   // 11. Inspect .github/workflows/*.yml|*.yaml
-  const workflowFiles = listWorkflowFilesSafe(resolvedRoot, rejectedSources, strictSymlinks);
+  const workflowFiles = isDeadlineExceeded()
+    ? []
+    : listWorkflowFilesSafe(resolvedRoot, rejectedSources, strictSymlinks);
   for (const wfRel of workflowFiles) {
+    if (isDeadlineExceeded()) {
+      rejectedSources.push({ source: wfRel, reason: 'timeout-exceeded' });
+      break;
+    }
     let wfRes;
     try {
       wfRes = readSafeWorkspaceFile(resolvedRoot, wfRel, {
@@ -2009,6 +2114,16 @@ function collectEvidence(options = {}) {
       continue;
     }
     if (!wfRes.exists) continue;
+    if (totalBytesScanned + wfRes.bytes > resolvedMaxTotalBytes) {
+      rejectedSources.push({ source: wfRel, reason: 'total-bytes-exceeded' });
+      continue;
+    }
+    const wfSkip = isBinaryOrMinifiedText(wfRes.content);
+    if (wfSkip) {
+      rejectedSources.push({ source: wfRel, reason: wfSkip });
+      continue;
+    }
+    totalBytesScanned += wfRes.bytes;
     repoFiles.push({
       path: wfRes.relPath,
       category: 'ci-workflow',
@@ -2045,8 +2160,14 @@ function collectEvidence(options = {}) {
   }
 
   // 12. Inspect vetted IaC manifests (bounded & shallow)
-  const iacFiles = listVettedIacFilesSafe(resolvedRoot, rejectedSources, strictSymlinks);
+  const iacFiles = isDeadlineExceeded()
+    ? []
+    : listVettedIacFilesSafe(resolvedRoot, rejectedSources, strictSymlinks, { deadlineMs });
   for (const iacRel of iacFiles) {
+    if (isDeadlineExceeded()) {
+      rejectedSources.push({ source: iacRel, reason: 'timeout-exceeded' });
+      break;
+    }
     let iacRes;
     try {
       iacRes = readSafeWorkspaceFile(resolvedRoot, iacRel, {
@@ -2062,6 +2183,16 @@ function collectEvidence(options = {}) {
       continue;
     }
     if (!iacRes.exists) continue;
+    if (totalBytesScanned + iacRes.bytes > resolvedMaxTotalBytes) {
+      rejectedSources.push({ source: iacRel, reason: 'total-bytes-exceeded' });
+      continue;
+    }
+    const iacSkip = isBinaryOrMinifiedText(iacRes.content);
+    if (iacSkip) {
+      rejectedSources.push({ source: iacRel, reason: iacSkip });
+      continue;
+    }
+    totalBytesScanned += iacRes.bytes;
     repoFiles.push({
       path: iacRes.relPath,
       category: 'iac-manifest',
@@ -2078,7 +2209,7 @@ function collectEvidence(options = {}) {
     if (/(?:tls_?1_[23]|min_tls|https_only|ssl_policy|enforce_https)/i.test(iacText)) {
       signals.push('TLS/encryption-in-transit');
     }
-    if (/(?:backup_retention|point_in_time_recovery|versioning\s*\{[^}]*enabled\s*=\s*true)/i.test(iacText)) {
+    if (/(?:backup_retention|point_in_time_recovery|versioning\s*\{[^}{]{0,256}enabled\s*=\s*true)/i.test(iacText)) {
       signals.push('backup/versioning');
     }
     if (/(?:audit_log|cloudtrail|logging\s*\{|log_retention)/i.test(iacText)) {
@@ -2167,15 +2298,23 @@ function collectEvidence(options = {}) {
       vibesPresent: vibes.present,
       certified: attestationStatus.certified,
       compliancePosture: attestationStatus.compliancePosture,
+      totalBytesScanned,
+      timedOut,
     },
   };
 }
 
 module.exports = {
   MAX_EVIDENCE_FILE_BYTES,
+  MAX_TOTAL_EVIDENCE_BYTES,
+  DEFAULT_TIMEOUT_MS,
   MAX_WORKFLOW_FILES,
   MAX_IAC_FILES,
+  MAX_IAC_DEPTH,
   MAX_FACTS,
+  MAX_EVIDENCE_LINE_LENGTH,
+  SKIP_EVIDENCE_FILENAMES,
+  isBinaryOrMinifiedText,
   HARD_COPY_LOCK_RECOMMENDATION,
   CERTIFICATION_CLAIM_RE,
   PEER_STORE_SPECS,

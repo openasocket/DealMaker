@@ -203,7 +203,7 @@ function isSensitiveHeaderKey(key) {
 const EMBEDDED_AUTH_PATTERNS = [
   { name: 'bearer-or-basic-auth', re: /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/i },
   { name: 'jwt-token', re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/ },
-  { name: 'url-credentials', re: /\b[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:[^/\s@]+@/i },
+  { name: 'url-credentials', re: /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}:\/\/[^/\s:@]{1,128}:[^/\s@]{1,256}@/i },
   {
     name: 'url-query-secret',
     re: /[?&](?:api[_-]?key|hapikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|token|secret|key|password|passwd)=([^&\s#"']{6,})/i,
@@ -223,8 +223,8 @@ const EMBEDDED_AUTH_PATTERNS = [
 
 // Global patterns for redacting secrets inside untrusted external payloads.
 const PAYLOAD_SECRET_REDACT_PATTERNS = [
-  { kind: 'token', re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g },
-  { kind: 'token', re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g },
+  { kind: 'token', re: /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]{0,16384}?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----/g },
+  { kind: 'token', re: /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----/g },
   { kind: 'token', re: /(?:^|[^A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?=$|[^A-Za-z0-9])/g },
   { kind: 'token', re: /(?:^|[^A-Za-z0-9])(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})(?=$|[^A-Za-z0-9])/g },
   { kind: 'token', re: /(?:^|[^A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}(?=$|[^A-Za-z0-9])/g },
@@ -238,7 +238,7 @@ const PAYLOAD_SECRET_REDACT_PATTERNS = [
   { kind: 'token', re: /(?:^|[^A-Za-z0-9])SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}(?=$|[^A-Za-z0-9])/g },
   { kind: 'token', re: /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi },
   { kind: 'token', re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g },
-  { kind: 'token', re: /\b[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:[^/\s@]+@/gi },
+  { kind: 'token', re: /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}:\/\/[^/\s:@]{1,128}:[^/\s@]{1,256}@/gi },
   {
     kind: 'url-query',
     re: /([?&](?:api[_-]?key|hapikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|token|secret|key|password|passwd)=)([^&\s#"']{6,})/gi,
@@ -250,11 +250,11 @@ const PAYLOAD_SECRET_REDACT_PATTERNS = [
 ];
 
 const PLACEHOLDER_VALUE_RE =
-  /(example|changeme|change_me|dummy|placeholder|your[_-]|xxxx|\*\*\*\*|0{6,}|<[^>]+>|\$\{|process\.env|os\.environ|getenv|redacted)/i;
+  /(example|changeme|change_me|dummy|placeholder|your[_-]|xxxx|\*\*\*\*|0{6,}|<[^<>]+>|\$\{|process\.env|os\.environ|getenv|redacted)/i;
 
 // ANSI escape sequences: CSI, OSC, DCS/SOS/PM/APC, 2-byte ESC, 8-bit C1 CSI.
 const ANSI_ESCAPE_RE =
-  /(?:\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][\s\S]*?(?:\x1b\\|\x07|$)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]|\u009b[0-?]*[ -/]*[@-~])/g;
+  /(?:\x1b\][^\x07\x1b]{0,512}(?:\x07|\x1b\\)|\x1b[PX^_][\s\S]{0,512}?(?:\x1b\\|\x07|$)|\x1b\[[0-?]{0,64}[ -/]{0,16}[@-~]|\x1b[@-Z\\-_]|\u009b[0-?]{0,64}[ -/]{0,16}[@-~])/g;
 
 // Remaining C0/C1 control characters excluding \n (0x0A) and \t (0x09).
 const CONTROL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
@@ -265,21 +265,38 @@ const BIDI_AND_INVISIBLE_RE =
 
 // Nested untrusted boundary tags (both ASCII and fullwidth brackets, including unclosed tail tags).
 const UNTRUSTED_BOUNDARY_TAG_RE =
-  /[<\uFF1C]\s*\/?\s*untrusted_(?:external_human|event|cross_effort)_data(?:\b[^>\uFF1E]*[>\uFF1E]?|$)/gi;
+  /[<\uFF1C]\s*(?:\/\s*)?untrusted_(?:external_human|event|cross_effort)_data(?:\b[^>\uFF1E]{0,512}[>\uFF1E]?|$)/gi;
 
 // Smuggled Crew / DealMaker wire tags (e.g. [CREW-SYNC ...], [CREW-PUSHBACK ...], [DEALMAKER-DEAL ...]).
 const WIRE_TAG_RE =
-  /[\[\uFF3B]\s*(?:CREW|DEALMAKER)-[A-Z0-9_-]+(?:[^\]\uFF3D\n]*[\]\uFF3D]?)?/gi;
+  /[\[\uFF3B]\s*(?:CREW|DEALMAKER)-[A-Z0-9_-]{1,64}(?:[^\]\uFF3D\n]{0,512}[\]\uFF3D]?)?/gi;
 
 const MUTATING_SQL_RE =
   /\b(?:INSERT|UPDATE|DELETE|UPSERT|MERGE|DROP|ALTER|CREATE|TRUNCATE|COPY|ATTACH|DETACH|CALL|GRANT|REVOKE|EXEC|EXECUTE|INSTALL|LOAD|PRAGMA|SET)\b|\bREPLACE\s+INTO\b/i;
 
 const MUTATING_GRAPHQL_RE =
-  /(?:^|[\s;{}])mutation(?:\s+[A-Za-z_][A-Za-z0-9_]*)?(?:\s*\([^)]*\))?(?:\s*@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?)*\s*\{/i;
+  /(?:^|[\s;{}])mutation(?:\s+[A-Za-z_][A-Za-z0-9_]{0,127})?(?:\s*\([^()]{0,512}\))?(?:\s*@[A-Za-z_][A-Za-z0-9_]{0,63}(?:\([^()]{0,256}\))?){0,16}\s*\{/i;
 
 function stripQueryComments(raw) {
-  return String(raw == null ? '' : raw)
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+  const input = String(raw == null ? '' : raw);
+  let out = '';
+  let pos = 0;
+  while (pos < input.length) {
+    const start = input.indexOf('/*', pos);
+    if (start === -1) {
+      out += input.slice(pos);
+      break;
+    }
+    out += input.slice(pos, start);
+    const end = input.indexOf('*/', start + 2);
+    if (end === -1) {
+      out += input.slice(start);
+      break;
+    }
+    out += ' ';
+    pos = end + 2;
+  }
+  return out
     .replace(/--[^\n]*/g, ' ')
     .replace(/#[^\n]*/g, ' ');
 }
@@ -297,7 +314,7 @@ function detectMutatingQuery(rawQuery) {
 }
 
 const LOCAL_PATH_SCRUB_RE =
-  /(?:^|[\s"'(=:,\[])(?:\/+(?:Users|home|private|var\/folders|root|Volumes|etc|tmp)\/[A-Za-z0-9._/@-]+|~\/[A-Za-z0-9._/@-]+)|\b[A-Za-z]:(?:\\|\/)(?:Users|Windows|Program Files|Temp|Documents)[^\s"'<>)]*/gi;
+  /(?:^|[\s"'(=:,\[])(?:(?<!\/)\/{1,3}(?:Users|home|private|var\/folders|root|Volumes|etc|tmp)\/[A-Za-z0-9._/@-]+|~\/[A-Za-z0-9._/@-]+)|\b[A-Za-z]:(?:\\|\/)(?:Users|Windows|Program Files|Temp|Documents)[^\s"'<>)]*/gi;
 
 function sanitizeErrorMessage(msg, maxLen = 280) {
   let out = stripInvisibleChars(String(msg == null ? '' : msg));
@@ -430,7 +447,7 @@ function detectSecretInString(val) {
   const guardHit = findSecret(str);
   if (guardHit) {
     // Strip any detail, return rule label only.
-    const m = guardHit.match(/\(([^)]+)\)/);
+    const m = guardHit.match(/\(([^()]+)\)/);
     return m ? m[1] : 'hardcoded-secret';
   }
 
@@ -734,8 +751,28 @@ function validateConnectorConfig(config, opts = {}) {
   }
 
   // 5. Recursive walk: INV-16 embedded secret detection & mutating op/method/scope detection
-  const visited = new Set();
+  const MAX_CONFIG_NODES = 10000;
+  const visited = new WeakSet();
+  const opVisited = new WeakSet();
   const seenSecretFields = new Set();
+  let visitedNodes = 0;
+  let nodeLimitExceeded = false;
+
+  const noteNodeVisit = (fieldPath) => {
+    visitedNodes += 1;
+    if (visitedNodes > MAX_CONFIG_NODES) {
+      if (!nodeLimitExceeded) {
+        nodeLimitExceeded = true;
+        addViolation(
+          'CONFIG_MAX_NODES_EXCEEDED',
+          fieldPath || '$',
+          `Connector config node count exceeds maximum allowed (${MAX_CONFIG_NODES}) at "${fieldPath || '$'}"`
+        );
+      }
+      return false;
+    }
+    return true;
+  };
 
   const recordSecretViolation = (field, detail) => {
     if (seenSecretFields.has(field)) return;
@@ -748,6 +785,7 @@ function validateConnectorConfig(config, opts = {}) {
   };
 
   const inspectActiveOperations = (val, fieldPath, isMethodField = false, opDepth = 0) => {
+    if (nodeLimitExceeded || !noteNodeVisit(fieldPath)) return;
     if (opDepth > 16) {
       addViolation(
         'CONFIG_MAX_DEPTH_EXCEEDED',
@@ -782,14 +820,20 @@ function validateConnectorConfig(config, opts = {}) {
       }
       return;
     }
+    if (val && typeof val === 'object') {
+      if (opVisited.has(val)) return;
+      opVisited.add(val);
+    }
     if (Array.isArray(val)) {
       for (let i = 0; i < val.length; i += 1) {
+        if (nodeLimitExceeded) break;
         inspectActiveOperations(val[i], `${fieldPath}[${i}]`, isMethodField, opDepth + 1);
       }
       return;
     }
     if (isPlainObject(val)) {
       for (const k of Object.keys(val)) {
+        if (nodeLimitExceeded) break;
         const subVal = val[k];
         const lowerSub = k.toLowerCase();
         const subPath = `${fieldPath}.${k}`;
@@ -833,7 +877,8 @@ function validateConnectorConfig(config, opts = {}) {
   };
 
   const walk = (node, fieldPath, depth, parentKind) => {
-    if (node === null || node === undefined) return;
+    if (node === null || node === undefined || nodeLimitExceeded) return;
+    if (!noteNodeVisit(fieldPath)) return;
     if (depth > 16) {
       addViolation(
         'CONFIG_MAX_DEPTH_EXCEEDED',
@@ -857,6 +902,7 @@ function validateConnectorConfig(config, opts = {}) {
 
     if (Array.isArray(node)) {
       for (let i = 0; i < node.length; i += 1) {
+        if (nodeLimitExceeded) break;
         walk(node[i], `${fieldPath}[${i}]`, depth + 1, parentKind);
       }
       return;
@@ -1344,7 +1390,8 @@ function sanitizeSourceId(sourceId) {
   s = s
     .replace(/[^a-z0-9._-]+/g, '-')
     .replace(/-+/g, '-')
-    .replace(/^[-._]+|[-._]+$/g, '')
+    .replace(/^[-._]+/, '')
+    .replace(/(?<![-._])[-._]+$/, '')
     .slice(0, 64);
   return s || 'unknown';
 }
@@ -1441,7 +1488,7 @@ function fenceUntrustedConnectorPayload(sourceId, rawText, opts = {}) {
   );
   const maxSourceIdBytes = Math.max(1, maxBytes - emptyWrapperOverhead);
   if (Buffer.byteLength(cleanSourceId, 'utf8') > maxSourceIdBytes) {
-    cleanSourceId = truncateUtf8Safe(cleanSourceId, maxSourceIdBytes).replace(/[-._]+$/g, '') || 'x';
+    cleanSourceId = truncateUtf8Safe(cleanSourceId, maxSourceIdBytes).replace(/(?<![-._])[-._]+$/, '') || 'x';
   }
 
   const sourceAttr = `dealmaker:${cleanSourceId}`;

@@ -321,16 +321,16 @@ function stripFencedRuleBlock(content) {
     return { found: false, content: normalized };
   }
 
-  const before = normalized.slice(0, startIdx).replace(/\n+$/, '');
+  const before = normalized.slice(0, startIdx).replace(/(?<!\n)\n+$/, '');
   const after = normalized.slice(endIdx + RULE_END_MARKER.length).replace(/^\n+/, '');
 
   let next = '';
   if (before && after) {
-    next = `${before}\n\n${after.replace(/\n+$/, '')}\n`;
+    next = `${before}\n\n${after.replace(/(?<!\n)\n+$/, '')}\n`;
   } else if (before) {
     next = `${before}\n`;
   } else if (after) {
-    next = `${after.replace(/\n+$/, '')}\n`;
+    next = `${after.replace(/(?<!\n)\n+$/, '')}\n`;
   }
   return { found: true, content: next };
 }
@@ -352,7 +352,7 @@ function upsertFencedRuleBlock(content) {
   if (!normalized.trim()) {
     return `${ANTIGRAVITY_1X_RULE_BLOCK}\n`;
   }
-  return `${normalized.replace(/\n+$/, '')}\n\n${ANTIGRAVITY_1X_RULE_BLOCK}\n`;
+  return `${normalized.replace(/(?<!\n)\n+$/, '')}\n\n${ANTIGRAVITY_1X_RULE_BLOCK}\n`;
 }
 
 function syncAntigravityGlobalRule(home, mode = 'skills') {

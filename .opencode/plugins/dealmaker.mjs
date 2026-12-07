@@ -103,7 +103,7 @@ export function loadBundledSkills() {
           name: ent.name,
           description: `DealMaker skill (${ent.name})`,
           path: skillPath,
-          content: raw.replace(/^---[\s\S]*?---\s*/, '').trim(),
+          content: raw.replace(/^---[\s\S]{0,16384}?---\s*/, '').trim(),
         };
       })
       .filter(Boolean);

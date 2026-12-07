@@ -149,11 +149,12 @@ const CREW_STORE_FILES = {
 
 const PERSONA_ID_RE = /^[a-z][a-z0-9-]{1,47}$/;
 const MAX_DESCRIPTOR_BYTES = 32768;
+const MAX_REGISTRY_FILES = 256;
 const MIN_NON_CORE_PRIORITY = 200;
 const RESERVED_PERSONA_IDS = new Set(['crew', 'ai-audit']);
 
 const DESCRIPTOR_SENSITIVE_PATTERNS = [
-  { name: 'private-key', re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ },
+  { name: 'private-key', re: /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----/ },
   { name: 'aws-key', re: /(?:^|[^A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?=$|[^A-Za-z0-9])/ },
   { name: 'github-token', re: /(?:^|[^A-Za-z0-9])(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})(?=$|[^A-Za-z0-9])/ },
   { name: 'slack-token', re: /(?:^|[^A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}(?=$|[^A-Za-z0-9])/ },
@@ -166,15 +167,15 @@ const DESCRIPTOR_SENSITIVE_PATTERNS = [
   { name: 'salesforce-token', re: /(?:^|[^A-Za-z0-9])00D[A-Za-z0-9]{12,15}![A-Za-z0-9._]{20,}(?=$|[^A-Za-z0-9])/ },
   { name: 'sendgrid-key', re: /(?:^|[^A-Za-z0-9])SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}(?=$|[^A-Za-z0-9])/ },
   { name: 'url', re: /\bhttps?:\/\/[^\s"'<>]+/i },
-  { name: 'email', re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/ },
+  { name: 'email', re: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b/ },
   { name: 'ipv4', re: /\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b/ },
   {
     name: 'internal-hostname',
-    re: /\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:internal|corp|local|lan|amazonaws\.com|svc\.cluster\.local)\b/i,
+    re: /(?<![a-z0-9.-])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.(?:internal|corp|local|lan|amazonaws\.com|svc\.cluster\.local)\b/i,
   },
   {
     name: 'local-path',
-    re: /(?:^|[\s"'(=:,\[])(?:\/+(?:Users|home|private|var\/folders|root|Volumes|etc|tmp)\/[A-Za-z0-9._/@-]+|~\/[A-Za-z0-9._/@-]+)|\b[A-Za-z]:(?:\\|\/)(?:Users|Windows|Program Files|Temp|Documents)[^\s"'<>)]*/i,
+    re: /(?:^|[\s"'(=:,\[])(?:(?<!\/)\/{1,3}(?:Users|home|private|var\/folders|root|Volumes|etc|tmp)\/[A-Za-z0-9._/@-]+|~\/[A-Za-z0-9._/@-]+)|\b[A-Za-z]:(?:\\|\/)(?:Users|Windows|Program Files|Temp|Documents)[^\s"'<>)]*/i,
   },
 ];
 
@@ -437,8 +438,14 @@ function loadPersonaRegistry(env = process.env) {
       entries = [];
     }
 
+    let scannedRegistryFiles = 0;
     for (const entry of entries) {
       if (!entry.endsWith('.json')) continue;
+      scannedRegistryFiles += 1;
+      if (scannedRegistryFiles > MAX_REGISTRY_FILES) {
+        rejected.push({ file: entry, reason: `max-registry-files-exceeded:${MAX_REGISTRY_FILES}` });
+        break;
+      }
       const fullPath = path.join(personasDir, entry);
       const readRes = readBoundedRegularFileNoFollow(fullPath, MAX_DESCRIPTOR_BYTES);
       if (!readRes.ok) {

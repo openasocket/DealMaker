@@ -322,7 +322,7 @@ function rules(level = DEFAULT_LEVEL, persona = DEFAULT_PERSONA) {
   try {
     const skillRaw = readBoundedFileIfExistsNoFollow(SKILL_PATH, DEFAULT_MAX_CONFIG_BYTES, 'SKILL.md');
     if (skillRaw !== null) {
-      body = skillRaw.replace(/^---[\s\S]*?---\s*/, '');
+      body = skillRaw.replace(/^---[\s\S]{0,16384}?---\s*/, '');
     }
   } catch {
     // Fall through to AGENTS.md

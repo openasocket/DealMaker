@@ -162,7 +162,8 @@ function toSafeSlug(raw, fallback = 'proposal') {
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
     .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '')
+    .replace(/^-+/, '')
+    .replace(/(?<!-)-+$/, '')
     .slice(0, 64);
   if (!cleaned) return fallback;
   try {
@@ -208,6 +209,7 @@ function loadEvidenceForRun(options = {}, input = {}) {
     enclaveId: ctx.requestedEnclaveId,
     now: options.now || new Date(),
     strictSymlinks: Boolean(options.strictSymlinks),
+    timeoutMs: options.timeoutMs,
   });
 }
 
@@ -246,6 +248,7 @@ function buildDatasetOptions(options = {}, input = {}, evidence = null) {
     findBinary: options.findBinary,
     execFileSync: options.execFileSync,
     maxBytes: options.maxOutputBytes || MAX_ENGINE_OUTPUT_BYTES,
+    timeoutMs: options.timeoutMs,
   };
 }
 
@@ -254,8 +257,25 @@ function loadDatasetRecordsPaged(queryFn, baseOpts, maxRecords = MAX_QUESTIONNAI
   let offset = 0;
   let firstMeta = null;
   const records = [];
+  const timeoutMs =
+    baseOpts && Number.isFinite(Number(baseOpts.timeoutMs)) && Number(baseOpts.timeoutMs) > 0
+      ? Math.floor(Number(baseOpts.timeoutMs))
+      : 0;
+  const deadlineMs = timeoutMs > 0 ? Date.now() + timeoutMs : 0;
 
   while (records.length < maxRecords) {
+    if (deadlineMs > 0 && Date.now() >= deadlineMs) {
+      return {
+        ok: false,
+        errorResult: {
+          ok: false,
+          status: 'timeout',
+          errorCode: 'TIMEOUT_EXCEEDED',
+          error: `Dataset pagination exceeded --timeout-ms deadline (${timeoutMs}ms)`,
+        },
+        records: [],
+      };
+    }
     const res = queryFn(
       Object.assign({}, baseOpts, {
         limit: Math.min(pageSize, maxRecords - records.length),
@@ -461,17 +481,24 @@ function enforceOutputBudget(payload, { maxBytes = MAX_ENGINE_OUTPUT_BYTES, arti
     clone.overflowHint = 'Output exceeded 8192 bytes and was compacted. Pass --out <path> (or .local/) for full artifact.';
   }
 
+  const MAX_BUDGET_NODES = 10000;
+  let budgetNodes = 0;
+
   // Helper to collect array locations up to depth 3
-  const findArrayRefs = (obj, prefix = '', depth = 0, out = []) => {
+  const findArrayRefs = (obj, prefix = '', depth = 0, out = [], seen = new WeakSet()) => {
     if (!obj || typeof obj !== 'object' || depth > 3) return out;
     if (Array.isArray(obj)) return out;
+    if (seen.has(obj) || budgetNodes >= MAX_BUDGET_NODES) return out;
+    seen.add(obj);
+    budgetNodes += 1;
     for (const key of Object.keys(obj)) {
+      if (budgetNodes >= MAX_BUDGET_NODES) break;
       const val = obj[key];
       const fieldPath = prefix ? `${prefix}.${key}` : key;
       if (Array.isArray(val) && val.length > 0) {
-        out.push({ parent: obj, key, fieldPath });
+        out.push({ parent: obj, key, fieldPath, _bytes: 0 });
       } else if (isPlainObject(val)) {
-        findArrayRefs(val, fieldPath, depth + 1, out);
+        findArrayRefs(val, fieldPath, depth + 1, out, seen);
       }
     }
     return out;
@@ -481,12 +508,11 @@ function enforceOutputBudget(payload, { maxBytes = MAX_ENGINE_OUTPUT_BYTES, arti
   const arrayRefs = findArrayRefs(clone);
   for (const cap of [24, 12, 6, 3, 1, 0]) {
     if (Buffer.byteLength(JSON.stringify(clone), 'utf8') <= limit) break;
-    // Sort by serialized size descending each pass
-    arrayRefs.sort((a, b) => {
-      const sa = Buffer.byteLength(JSON.stringify(a.parent[a.key]), 'utf8');
-      const sb = Buffer.byteLength(JSON.stringify(b.parent[b.key]), 'utf8');
-      return sb - sa;
-    });
+    // Compute serialized sizes once per pass, then sort descending
+    for (const ref of arrayRefs) {
+      ref._bytes = Buffer.byteLength(JSON.stringify(ref.parent[ref.key]), 'utf8');
+    }
+    arrayRefs.sort((a, b) => b._bytes - a._bytes);
     for (const ref of arrayRefs) {
       const arr = ref.parent[ref.key];
       if (!Array.isArray(arr) || arr.length <= cap) continue;
@@ -507,23 +533,28 @@ function enforceOutputBudget(payload, { maxBytes = MAX_ENGINE_OUTPUT_BYTES, arti
   }
 
   // Pass 2: Trim long strings recursively (surrogate-pair-safe) if still over budget
-  const trimStrings = (node, maxLen, depth = 0) => {
+  const trimStrings = (node, maxLen, depth = 0, seen = new WeakSet(), state = { nodes: 0 }) => {
     if (depth > 5 || !node || typeof node !== 'object') return;
+    if (seen.has(node) || state.nodes >= MAX_BUDGET_NODES) return;
+    seen.add(node);
+    state.nodes += 1;
     if (Array.isArray(node)) {
       for (let i = 0; i < node.length; i += 1) {
+        if (state.nodes >= MAX_BUDGET_NODES) break;
         if (typeof node[i] === 'string' && node[i].length > maxLen) {
           node[i] = `${sliceCodePointSafe(node[i], Math.max(0, maxLen - 3))}...`;
         } else if (node[i] && typeof node[i] === 'object') {
-          trimStrings(node[i], maxLen, depth + 1);
+          trimStrings(node[i], maxLen, depth + 1, seen, state);
         }
       }
       return;
     }
     for (const k of Object.keys(node)) {
+      if (state.nodes >= MAX_BUDGET_NODES) break;
       if (typeof node[k] === 'string' && node[k].length > maxLen) {
         node[k] = `${sliceCodePointSafe(node[k], Math.max(0, maxLen - 3))}...`;
       } else if (node[k] && typeof node[k] === 'object') {
-        trimStrings(node[k], maxLen, depth + 1);
+        trimStrings(node[k], maxLen, depth + 1, seen, state);
       }
     }
   };
@@ -3436,6 +3467,7 @@ function parseCliArgs(argv) {
     regulatedOnly: false,
     connector: undefined,
     templates: undefined,
+    timeoutMs: undefined,
     help: false,
   };
 
@@ -3461,6 +3493,7 @@ function parseCliArgs(argv) {
     '--sql',
     '--connector',
     '--templates',
+    '--timeout-ms',
   ]);
 
   let i = 0;
@@ -3596,6 +3629,14 @@ function assignValueFlag(opts, flagName, value) {
     case '--templates':
       opts.templates = value;
       break;
+    case '--timeout-ms': {
+      const n = Number(value);
+      if (!Number.isFinite(n) || n < 0) {
+        throw new Error(`Invalid --timeout-ms value: ${value}`);
+      }
+      opts.timeoutMs = Math.floor(n);
+      break;
+    }
     default:
       throw new Error(`Unknown CLI flag: ${flagName}`);
   }
@@ -3667,6 +3708,7 @@ function formatHelpText() {
     '  --sql <query>            Read-only DuckDB SELECT/WITH guard check (enclave-safe)',
     '  --connector <id>         Filter connectors list/check/validate by connector ID',
     '  --templates <path>       Custom connector templates JSON file path (O_NOFOLLOW bounded)',
+    '  --timeout-ms <ms>        Wall-clock deadline in milliseconds for scans/queries (default: 15000)',
     '  --help, -h               Show this help text',
   ].join('\n');
 }
@@ -3756,6 +3798,7 @@ function main(argv = process.argv.slice(2)) {
       regulatedOnly: parsed.regulatedOnly,
       connector: parsed.connector,
       templates: parsed.templates,
+      timeoutMs: parsed.timeoutMs,
       subargs: parsed.subargs,
       strictSymlinks: false,
       maxOutputBytes: cliMaxJsonBytes,

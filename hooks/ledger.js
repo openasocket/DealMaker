@@ -45,7 +45,7 @@ const HARD_COPY_LOCK_RECOMMENDATION = 'Control Readiness & Pre-Assessment Eviden
 
 // Named sensitive text rules used by SENSITIVE_TEXT and checkDealmakerJson/checkCrewStoreJson.
 const SENSITIVE_PATTERNS = [
-  { name: 'private-key', re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ },
+  { name: 'private-key', re: /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----/ },
   { name: 'aws-key', re: /(?:^|[^A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?=$|[^A-Za-z0-9])/ },
   { name: 'github-token', re: /(?:^|[^A-Za-z0-9])(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})(?=$|[^A-Za-z0-9])/ },
   { name: 'slack-token', re: /(?:^|[^A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}(?=$|[^A-Za-z0-9])/ },
@@ -58,16 +58,16 @@ const SENSITIVE_PATTERNS = [
   { name: 'salesforce-token', re: /(?:^|[^A-Za-z0-9])00D[A-Za-z0-9]{12,15}![A-Za-z0-9._]{20,}(?=$|[^A-Za-z0-9])/ },
   { name: 'sendgrid-key', re: /(?:^|[^A-Za-z0-9])SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}(?=$|[^A-Za-z0-9])/ },
   { name: 'url', re: /\bhttps?:\/\/[^\s"'<>]+/i },
-  { name: 'email', re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/ },
+  { name: 'email', re: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.[A-Za-z]{2,24}\b/ },
   { name: 'phone', re: /(?:\+\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\b\d{3})[\s.-]\d{3}[\s.-]\d{4}\b|\+\d{1,3}[\s.-]\d{2,4}[\s.-]\d{3,4}[\s.-]\d{3,4}\b/ },
   { name: 'ipv4', re: /\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b/ },
   {
     name: 'internal-hostname',
-    re: /\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:internal|corp|local|lan|amazonaws\.com|svc\.cluster\.local)\b/i,
+    re: /(?<![a-z0-9.-])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?){0,15}\.(?:internal|corp|local|lan|amazonaws\.com|svc\.cluster\.local)\b/i,
   },
   {
     name: 'local-path',
-    re: /(?:^|[\s"'(=:,\[])(?:\/+(?:Users|home|private|var\/folders|root|Volumes|etc|tmp)\/[A-Za-z0-9._/@-]+|~\/[A-Za-z0-9._/@-]+)|\b[A-Za-z]:(?:\\|\/)(?:Users|Windows|Program Files|Temp|Documents)[^\s"'<>)]*/i,
+    re: /(?:^|[\s"'(=:,\[])(?:(?<!\/)\/{1,3}(?:Users|home|private|var\/folders|root|Volumes|etc|tmp)\/[A-Za-z0-9._/@-]+|~\/[A-Za-z0-9._/@-]+)|\b[A-Za-z]:(?:\\|\/)(?:Users|Windows|Program Files|Temp|Documents)[^\s"'<>)]*/i,
   },
 ];
 
@@ -290,7 +290,7 @@ function decodeBase64Bytes(token) {
   const hasUrl = trimmed.includes('-') || trimmed.includes('_');
   if (hasStd && hasUrl) return null;
 
-  const unpadded = trimmed.replace(/=+$/, '');
+  const unpadded = trimmed.replace(/(?<!=)=+$/, '');
   const padCount = trimmed.length - unpadded.length;
   if (padCount > 2 || unpadded.includes('=')) return null;
   if (padCount > 0 && trimmed.length % 4 !== 0) return null;
@@ -343,18 +343,24 @@ function decodeBase64Text(token) {
 
 function collectBase64Subtokens(span) {
   const out = [span];
+  const seen = new Set(out);
   if (!/[_\-/+]/.test(span)) return out;
   for (const delim of ['_', '-', '/']) {
+    if (out.length >= MAX_BASE64_CANDIDATES) break;
     const pos = span.indexOf(delim);
     if (pos >= 0) {
       const suffix = span.slice(pos + 1);
-      if (suffix.length >= 12 && !out.includes(suffix)) {
+      if (suffix.length >= 12 && !seen.has(suffix)) {
+        seen.add(suffix);
         out.push(suffix);
+        if (out.length >= MAX_BASE64_CANDIDATES) break;
       }
     }
     for (const part of span.split(delim)) {
-      if (part.length >= 12 && !out.includes(part)) {
+      if (part.length >= 12 && !seen.has(part)) {
+        seen.add(part);
         out.push(part);
+        if (out.length >= MAX_BASE64_CANDIDATES) break;
       }
     }
   }
@@ -364,7 +370,7 @@ function collectBase64Subtokens(span) {
 function isPureBase64Line(line) {
   const trimmed = String(line || '').trim();
   if (trimmed.length < 8) return false;
-  const unpadded = trimmed.replace(/=+$/, '');
+  const unpadded = trimmed.replace(/(?<!=)=+$/, '');
   const pad = trimmed.length - unpadded.length;
   if (pad > 2 || !unpadded) return false;
   return /^[A-Za-z0-9+/_-]+$/.test(unpadded);
@@ -858,7 +864,7 @@ function validateRedlinePreflight(proposalOrDeal, peerStores = {}) {
     const claimLower = rawClaim.toLowerCase();
     const prefixStart = Math.max(0, certMatch.index - 24);
     const contextBefore = text.slice(prefixStart, certMatch.index).toLowerCase();
-    const isNegated = /\b(?:not|no|never|without|avoid|cannot claim|don't claim)\s+$/.test(contextBefore);
+    const isNegated = /\b(?:not|no|never|without|avoid|cannot claim|don't claim)(?<!\s)\s+$/.test(contextBefore);
     if (isNegated) continue;
 
     const isVerified = verifiedPool.some(
@@ -1330,7 +1336,12 @@ function checkCrewStoreJson(rawText, fileName = '.dealmaker.json', options = {})
 
 function localLedgerFile(root = process.cwd(), env = process.env) {
   const resolved = path.resolve(root || process.cwd());
-  const rawName = path.basename(resolved).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'repo';
+  const rawName = path
+    .basename(resolved)
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+/, '')
+    .replace(/(?<!-)-+$/, '') || 'repo';
   const hash = createHash('sha256').update(resolved).digest('hex').slice(0, 12);
   return path.join(crewConfigDir(env), 'projects', 'dealmaker', `${rawName}-${hash}.json`);
 }
@@ -1390,7 +1401,7 @@ function updateGitInfoExclude(root, shouldExclude) {
     }
     filtered.push(entry);
   }
-  const content = filtered.length > 0 ? `${filtered.join('\n').replace(/\n+$/, '')}\n` : '';
+  const content = filtered.length > 0 ? `${filtered.join('\n').replace(/(?<!\n)\n+$/, '')}\n` : '';
   writeFileAtomic(excludePath, content, {
     mode: 0o644,
     ensureDir: true,
@@ -1518,8 +1529,31 @@ function appendRainmakerInbox(root = process.cwd(), proposal = {}) {
       record.evidence = record.evidence.slice(0, 200);
       line = JSON.stringify(record);
     }
-    while (Buffer.byteLength(`${line}\n`, 'utf8') >= MAX_JSONL_LINE_BYTES && record.summary.length > 64) {
-      record.summary = `${record.summary.slice(0, Math.floor(record.summary.length * 0.75))}...`;
+    if (Buffer.byteLength(`${line}\n`, 'utf8') >= MAX_JSONL_LINE_BYTES && record.summary.length > 64) {
+      const origSummary = record.summary;
+      let lo = 64;
+      let hi = origSummary.length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        let cut = mid;
+        if (cut > 0 && cut < origSummary.length) {
+          const code = origSummary.charCodeAt(cut - 1);
+          if (code >= 0xd800 && code <= 0xdbff) cut -= 1;
+        }
+        record.summary = `${origSummary.slice(0, cut)}...`;
+        const candidateLine = JSON.stringify(record);
+        if (Buffer.byteLength(`${candidateLine}\n`, 'utf8') < MAX_JSONL_LINE_BYTES) {
+          lo = mid;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      let finalCut = lo;
+      if (finalCut > 0 && finalCut < origSummary.length) {
+        const code = origSummary.charCodeAt(finalCut - 1);
+        if (code >= 0xd800 && code <= 0xdbff) finalCut -= 1;
+      }
+      record.summary = `${origSummary.slice(0, finalCut)}...`;
       line = JSON.stringify(record);
     }
   }

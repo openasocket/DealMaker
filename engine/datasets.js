@@ -550,15 +550,22 @@ function enforceDatasetOutputBudget(payload, { maxBytes = MAX_DATASET_OUTPUT_BYT
   clone.overflowHint =
     'Output exceeded 8192 bytes and was compacted. Narrow --q/--limit or pass --out <path> for full extract.';
 
-  const findArrayRefs = (obj, prefix = '', depth = 0, out = []) => {
+  const MAX_BUDGET_NODES = 10000;
+  let budgetNodes = 0;
+
+  const findArrayRefs = (obj, prefix = '', depth = 0, out = [], seen = new WeakSet()) => {
     if (!obj || typeof obj !== 'object' || depth > 3 || Array.isArray(obj)) return out;
+    if (seen.has(obj) || budgetNodes >= MAX_BUDGET_NODES) return out;
+    seen.add(obj);
+    budgetNodes += 1;
     for (const key of Object.keys(obj)) {
+      if (budgetNodes >= MAX_BUDGET_NODES) break;
       const val = obj[key];
       const fieldPath = prefix ? `${prefix}.${key}` : key;
       if (Array.isArray(val) && val.length > 0) {
-        out.push({ parent: obj, key, fieldPath });
+        out.push({ parent: obj, key, fieldPath, _bytes: 0 });
       } else if (isPlainObject(val)) {
-        findArrayRefs(val, fieldPath, depth + 1, out);
+        findArrayRefs(val, fieldPath, depth + 1, out, seen);
       }
     }
     return out;
@@ -567,11 +574,10 @@ function enforceDatasetOutputBudget(payload, { maxBytes = MAX_DATASET_OUTPUT_BYT
   const arrayRefs = findArrayRefs(clone);
   for (const cap of [20, 10, 5, 3, 1, 0]) {
     if (Buffer.byteLength(JSON.stringify(clone), 'utf8') <= limit) break;
-    arrayRefs.sort((a, b) => {
-      const sa = Buffer.byteLength(JSON.stringify(a.parent[a.key]), 'utf8');
-      const sb = Buffer.byteLength(JSON.stringify(b.parent[b.key]), 'utf8');
-      return sb - sa;
-    });
+    for (const ref of arrayRefs) {
+      ref._bytes = Buffer.byteLength(JSON.stringify(ref.parent[ref.key]), 'utf8');
+    }
+    arrayRefs.sort((a, b) => b._bytes - a._bytes);
     for (const ref of arrayRefs) {
       const arr = ref.parent[ref.key];
       if (!Array.isArray(arr) || arr.length <= cap) continue;
@@ -594,23 +600,28 @@ function enforceDatasetOutputBudget(payload, { maxBytes = MAX_DATASET_OUTPUT_BYT
     clone.originalCounts = originalCounts;
   }
 
-  const trimStrings = (node, maxLen, depth = 0) => {
+  const trimStrings = (node, maxLen, depth = 0, seen = new WeakSet(), state = { nodes: 0 }) => {
     if (depth > 5 || !node || typeof node !== 'object') return;
+    if (seen.has(node) || state.nodes >= MAX_BUDGET_NODES) return;
+    seen.add(node);
+    state.nodes += 1;
     if (Array.isArray(node)) {
       for (let i = 0; i < node.length; i += 1) {
+        if (state.nodes >= MAX_BUDGET_NODES) break;
         if (typeof node[i] === 'string' && node[i].length > maxLen) {
           node[i] = `${sliceCodePointSafe(node[i], Math.max(0, maxLen - 3))}...`;
         } else if (node[i] && typeof node[i] === 'object') {
-          trimStrings(node[i], maxLen, depth + 1);
+          trimStrings(node[i], maxLen, depth + 1, seen, state);
         }
       }
       return;
     }
     for (const k of Object.keys(node)) {
+      if (state.nodes >= MAX_BUDGET_NODES) break;
       if (typeof node[k] === 'string' && node[k].length > maxLen) {
         node[k] = `${sliceCodePointSafe(node[k], Math.max(0, maxLen - 3))}...`;
       } else if (node[k] && typeof node[k] === 'object') {
-        trimStrings(node[k], maxLen, depth + 1);
+        trimStrings(node[k], maxLen, depth + 1, seen, state);
       }
     }
   };
@@ -1828,7 +1839,8 @@ function validateDuckDbSql(sql, { enclave = false } = {}) {
   }
 
   // Strip trailing single semicolon only
-  const normalized = raw.replace(/;\s*$/, '');
+  const trimmedEnd = raw.trimEnd();
+  const normalized = trimmedEnd.endsWith(';') ? trimmedEnd.slice(0, -1) : raw;
   const tokenized = stripSqlSingleQuotedLiterals(normalized);
   if (tokenized === null) {
     return {
@@ -1847,7 +1859,7 @@ function validateDuckDbSql(sql, { enclave = false } = {}) {
     stripped.includes('*/') ||
     stripped.includes('||') ||
     /''\s+''/.test(stripped) ||
-    /\b(?:from|join)\s*\(*\s*''/i.test(stripped)
+    /\b(?:from|join)[\s(]*''/i.test(stripped)
   ) {
     return {
       ok: false,
@@ -2026,6 +2038,8 @@ function runDuckDbReadOnlyQuery(sql, opts = {}) {
 // Record Loading (Pure Node.js JSON/JSONL + Optional DuckDB Parquet/JSONL)
 // ---------------------------------------------------------------------------
 
+const MAX_JSONL_RECORDS = 100000;
+
 function parseVerifiedJsonRecords(buffer, format) {
   const raw = buffer.toString('utf8');
   if (format === 'jsonl') {
@@ -2034,6 +2048,14 @@ function parseVerifiedJsonRecords(buffer, format) {
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i].trim();
       if (!line) continue;
+      if (records.length >= MAX_JSONL_RECORDS) {
+        return {
+          ok: false,
+          status: 'invalid_manifest',
+          errorCode: 'MAX_RECORDS_EXCEEDED',
+          error: `JSONL record count exceeds maximum allowed (${MAX_JSONL_RECORDS})`,
+        };
+      }
       let parsed;
       try {
         parsed = JSON.parse(line);

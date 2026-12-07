@@ -18,6 +18,8 @@ const {
 const { crewConfigDir } = require('./lib');
 
 const MAX_JSONL_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_JSONL_LINES = 10000;
+const MAX_LEARNED_SKILL_SCAN = 256;
 
 const PERSONA_ID = 'dealmaker';
 
@@ -56,8 +58,8 @@ const GRPO_SIGNAL_DELTAS = {
 
 // Strictly censors secrets, CRM/API tokens, emails, phones, URLs, IPv4, internal hostnames, and local paths.
 const SENSITIVE_SCRUB_PATTERNS = [
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g,
+  /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]{0,16384}?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----/g,
+  /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----/g,
   /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
   /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g,
   /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
@@ -70,10 +72,10 @@ const SENSITIVE_SCRUB_PATTERNS = [
   /\bpat-(?:na1|eu1)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
   /\b00D[A-Za-z0-9]{12,15}![A-Za-z0-9._]{20,}\b/g,
   /\bhttps?:\/\/[^\s"'<>]+/gi,
-  /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
+  /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b/g,
   /(?:\+\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\b\d{3})[\s.-]\d{3}[\s.-]\d{4}\b/g,
   /\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b/g,
-  /\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:internal|corp|local|lan|amazonaws\.com|svc\.cluster\.local)\b/gi,
+  /(?<![a-z0-9.-])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.(?:internal|corp|local|lan|amazonaws\.com|svc\.cluster\.local)\b/gi,
   /(?:^|[\s"'(=])(?:\/Users\/|\/home\/|\/private\/(?:var|tmp|etc)\/)[^\s"'<>)]+/g,
   /\b[A-Za-z]:\\(?:Users|Windows|Program Files|Temp|Documents)[^\s"'<>)]*/gi,
 ];
@@ -379,7 +381,8 @@ function sanitizeTags(tags) {
     const clean = scrubSensitiveText(String(tag || ''))
       .toLowerCase()
       .replace(/[^a-z0-9._:-]+/g, '-')
-      .replace(/^-+|-+$/g, '')
+      .replace(/^-+/, '')
+      .replace(/(?<!-)-+$/, '')
       .slice(0, 48);
     if (clean && !seen.has(clean)) {
       seen.add(clean);
@@ -520,10 +523,11 @@ function readJsonlFileRaw(filePath) {
     return [];
   }
   if (raw === null) return [];
-  const lines = raw.split(/\n/);
+  const lines = raw.split('\n');
   const records = [];
-  for (const line of lines) {
-    const trimmed = line.trim();
+  const lineLimit = Math.min(lines.length, MAX_JSONL_LINES);
+  for (let i = 0; i < lineLimit; i += 1) {
+    const trimmed = lines[i].trim();
     if (!trimmed) continue;
     try {
       const parsed = JSON.parse(trimmed);
@@ -657,11 +661,21 @@ function appendBucketRecord(bucket, recordInput, opts = {}) {
 
 function parseFrontmatterMd(rawText, slug, filePath) {
   const normalized = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const match = normalized.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
   const meta = {};
   let body = normalized.trim();
-  if (match) {
-    const fmLines = match[1].split('\n');
+  let fmBlock = null;
+  if (normalized.startsWith('---\n')) {
+    const closeIdx = normalized.indexOf('\n---', 4);
+    if (closeIdx >= 0) {
+      const afterClose = closeIdx + 4;
+      if (afterClose === normalized.length || normalized[afterClose] === '\n') {
+        fmBlock = normalized.slice(4, closeIdx);
+        body = normalized.slice(afterClose === normalized.length ? afterClose : afterClose + 1).trim();
+      }
+    }
+  }
+  if (fmBlock !== null) {
+    const fmLines = fmBlock.split('\n');
     for (const line of fmLines) {
       const kv = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
       if (!kv) continue;
@@ -682,7 +696,6 @@ function parseFrontmatterMd(rawText, slug, filePath) {
         meta[key] = val.replace(/^["']|["']$/g, '');
       }
     }
-    body = match[2].trim();
   }
 
   const headingMatch = body.match(/^#\s+(.+)$/m);
@@ -809,7 +822,13 @@ function writeLearnedSkillMd(slug, contentOrSkill, opts = {}) {
 
 function readLearnedSkills(opts = {}) {
   const paths = resolveMemoryPaths(opts);
-  if (!fs.existsSync(paths.learnedSkillsDir)) return [];
+  let dirStat;
+  try {
+    dirStat = assertNotSymlinkIfExists(paths.learnedSkillsDir, 'learned-skills directory');
+  } catch {
+    return [];
+  }
+  if (!dirStat || !dirStat.isDirectory()) return [];
   let entries = [];
   try {
     entries = fs.readdirSync(paths.learnedSkillsDir).sort();
@@ -817,8 +836,11 @@ function readLearnedSkills(opts = {}) {
     return [];
   }
   const skills = [];
+  let scanned = 0;
   for (const name of entries) {
     if (!name.endsWith('.md')) continue;
+    scanned += 1;
+    if (scanned > MAX_LEARNED_SKILL_SCAN) break;
     const slug = name.slice(0, -3);
     if (!SAFE_SLUG_RE.test(slug)) continue;
     const filePath = path.join(paths.learnedSkillsDir, name);

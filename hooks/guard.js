@@ -83,19 +83,110 @@ const VIBES_IMMUTABLE_SUBPATHS = [
   /^wal(?:\/.*)?$/i,
 ];
 
-const BASH_MUTATION_RE =
-  /(?:>>?|1>|2>|&>|\b(?:rm|mv|cp|chmod|chown|truncate|dd|ln|unlink|shred|tee|install|touch|mkdir|rmdir|sqlite3)\b|\bsed\s+[^|\n]*-i\b|\bperl\s+[^|\n]*-i\b|\b(?:node|python3?|ruby)\b[^|\n]*(?:writeFile|appendFile|unlink|rmSync|renameSync|symlink|symlinkSync|os\.symlink|open\s*\([^)]*['"][wa+]|truncate|os\.remove|shutil\.rmtree))/i;
+const BASH_MUTATION_SIMPLE_RE =
+  /(?:>>?|1>|2>|&>|\b(?:rm|mv|cp|chmod|chown|truncate|dd|ln|unlink|shred|tee|install|touch|mkdir|rmdir|sqlite3)\b)/i;
 
-const OUTBOUND_TOOL_NAME_RE =
-  /^(?:ExternalMessage|mcp__.*(?:mail|email|send|slack|linkedin|hubspot|salesforce|crm|outreach|calendar|twilio|postmark|sendgrid|mailgun|gmail|outlook).*|send_?email|send_?message|send_?dm|post_?slack|send_?outreach|create_?calendar_?invite)$/i;
+const INLINE_FS_SIMPLE_RE =
+  /\b(?:writeFile|writeFileSync|appendFile|appendFileSync|unlink|unlinkSync|rmSync|rmdirSync|renameSync|truncateSync|copyFileSync|symlinkSync|symlink|createWriteStream|os\.remove|os\.unlink|os\.symlink|shutil\.rmtree)\b/i;
+
+const OUTBOUND_DIRECT_TOOL_RE =
+  /^(?:ExternalMessage|send_?email|send_?message|send_?dm|post_?slack|send_?outreach|create_?calendar_?invite)$/i;
+
+const OUTBOUND_MCP_KEYWORD_RE =
+  /(?:mail|email|send|slack|linkedin|hubspot|salesforce|crm|outreach|calendar|twilio|postmark|sendgrid|mailgun|gmail|outlook)/i;
+
+function isOutboundToolName(toolName) {
+  const raw = String(toolName || '');
+  if (OUTBOUND_DIRECT_TOOL_RE.test(raw)) return true;
+  if (raw.toLowerCase().startsWith('mcp__') && OUTBOUND_MCP_KEYWORD_RE.test(raw)) return true;
+  return false;
+}
+
+function isIdentChar(ch) {
+  if (!ch) return false;
+  const c = ch.charCodeAt(0);
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
+}
+
+// Strictly O(N) equivalents of /\bopen\s*\([^)]*['"][wax+]/i and /\bPath\([^)]+\)\.write_/i
+function hasOpenWriteCall(text) {
+  const lower = String(text || '').toLowerCase();
+  let pos = 0;
+  while (pos < lower.length) {
+    const idx = lower.indexOf('open', pos);
+    if (idx === -1) return false;
+    if (idx > 0 && isIdentChar(lower[idx - 1])) {
+      pos = idx + 4;
+      continue;
+    }
+    let j = idx + 4;
+    while (j < lower.length && (lower[j] === ' ' || lower[j] === '\t' || lower[j] === '\r' || lower[j] === '\n')) {
+      j += 1;
+    }
+    if (lower[j] !== '(') {
+      pos = idx + 4;
+      continue;
+    }
+    const closeIdx = lower.indexOf(')', j + 1);
+    const limit = closeIdx === -1 ? lower.length : closeIdx;
+    for (let k = j + 1; k + 1 < limit; k += 1) {
+      const q = lower[k];
+      if (q === '\'' || q === '"') {
+        const mode = lower[k + 1];
+        if (mode === 'w' || mode === 'a' || mode === 'x' || mode === '+') {
+          return true;
+        }
+      }
+    }
+    if (closeIdx === -1) return false;
+    pos = closeIdx + 1;
+  }
+  return false;
+}
+
+function hasPathWriteCall(text) {
+  const lower = String(text || '').toLowerCase();
+  let pos = 0;
+  while (pos < lower.length) {
+    const idx = lower.indexOf('path(', pos);
+    if (idx === -1) return false;
+    if (idx > 0 && isIdentChar(lower[idx - 1])) {
+      pos = idx + 5;
+      continue;
+    }
+    const closeIdx = lower.indexOf(')', idx + 5);
+    if (closeIdx === -1) return false;
+    if (closeIdx > idx + 5 && lower.startsWith('.write_', closeIdx + 1)) {
+      return true;
+    }
+    pos = closeIdx + 1;
+  }
+  return false;
+}
+
+function hasInlineFsMutation(seg) {
+  return INLINE_FS_SIMPLE_RE.test(seg) || hasPathWriteCall(seg) || hasOpenWriteCall(seg);
+}
+
+function hasBashMutation(command) {
+  const raw = String(command || '');
+  if (!raw) return false;
+  if (BASH_MUTATION_SIMPLE_RE.test(raw)) return true;
+  for (const seg of splitShellSegments(raw)) {
+    if (/\bsed\s/i.test(seg) && /(?:^|[\s"'(=])(?:-i\b|--in-place\b)/i.test(seg)) return true;
+    if (/\bperl\s/i.test(seg) && /(?:^|[\s"'(=])-[a-z]*i\b/i.test(seg)) return true;
+    if (/\b(?:node|python3?|ruby)\b/i.test(seg) && hasInlineFsMutation(seg)) return true;
+  }
+  return false;
+}
 
 const OUTBOUND_BASH_HOST_RE =
-  /(?:api\.sendgrid\.com|sendgrid\.com\/v\d+\/mail|api\.(?:eu\.)?mailgun\.net|mailgun\.org|api\.postmarkapp\.com|api\.resend\.com|email\.[a-z0-9-]+\.amazonaws\.com|api\.hubapi\.com|hubspot\.com\/(?:crm|marketing|email)|salesforce\.com\/services|force\.com\/services|api\.outreach\.io|api\.salesloft\.com|api\.apollo\.io|api\.linkedin\.com|linkedin\.com\/voyager|hooks\.slack\.com|slack\.com\/api\/chat\.postMessage|graph\.microsoft\.com\/v1\.0\/(?:me|users)\/[^/\s]*sendMail|gmail\.googleapis\.com\/gmail\/v1\/users\/[^/\s]*messages\/send|\bsmtps?:\/\/|--mail-(?:from|rcpt)\b)/i;
+  /(?:api\.sendgrid\.com|sendgrid\.com\/v\d+\/mail|api\.(?:eu\.)?mailgun\.net|mailgun\.org|api\.postmarkapp\.com|api\.resend\.com|email\.[a-z0-9-]+\.amazonaws\.com|api\.hubapi\.com|hubspot\.com\/(?:crm|marketing|email)|salesforce\.com\/services|force\.com\/services|api\.outreach\.io|api\.salesloft\.com|api\.apollo\.io|api\.linkedin\.com|linkedin\.com\/voyager|hooks\.slack\.com|slack\.com\/api\/chat\.postMessage|graph\.microsoft\.com\/v1\.0\/(?:me|users)\/[^/\s]{0,128}sendMail|gmail\.googleapis\.com\/gmail\/v1\/users\/[^/\s]{0,128}messages\/send|\bsmtps?:\/\/|--mail-(?:from|rcpt)\b)/i;
 
 const OUTBOUND_BASH_CLI_RE = /\b(?:sendmail|msmtp|mailx|mutt|ssmtp|swaks|nodemailer)\b/i;
 
 const SECRET_RULES = [
-  { name: 'private-key', re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ },
+  { name: 'private-key', re: /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----/ },
   { name: 'aws-access-key', re: /(?:^|[^A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?=$|[^A-Za-z0-9])/ },
   { name: 'github-token', re: /(?:^|[^A-Za-z0-9])(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})(?=$|[^A-Za-z0-9])/ },
   { name: 'slack-token', re: /(?:^|[^A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}(?=$|[^A-Za-z0-9])/ },
@@ -114,18 +205,64 @@ const GENERIC_SECRET =
   /\b(?:password|passwd|secret|api[_-]?key|secret[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|db[_-]?password)\b\s*[:=]\s*["'`]([^"'`\s]{8,})["'`]/i;
 
 const PLACEHOLDER_CREDENTIAL_RE =
-  /(example|changeme|change_me|dummy|placeholder|your[_-]|xxxx|\*\*\*\*|0{6,}|<[^>]+>|\$\{|process\.env|os\.environ|getenv|test|fake|redacted)/i;
+  /(example|changeme|change_me|dummy|placeholder|your[_-]|xxxx|\*\*\*\*|0{6,}|<[^<>]+>|\$\{|process\.env|os\.environ|getenv|test|fake|redacted)/i;
 
 // EL-04: UNSAFE_SHELL & UNSAFE_CODE active at default `full` level (not hidden behind paranoid)
-const UNSAFE_SHELL = [
-  { name: 'pipe-to-shell', re: /\b(?:curl|wget)\b[^|;&\n]*\|\s*(?:sudo\s+)?(?:ba|z|da|k|a)?sh\b/i },
-  {
-    name: 'tls-disabled-shell',
-    re: /\bcurl\b[^\n;&|]*\s(?:-k|--insecure)\b|\bNODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]?0['"]?|\bGIT_SSL_NO_VERIFY\s*=\s*['"]?(?:1|true)['"]?|\bgit\s+config\b[^\n]*http\.sslVerify\s+false/i,
-  },
-  { name: 'world-writable-chmod', re: /\bchmod\s+(?:-[A-Za-z]+\s+)*(?:0?777|a\+rwx|o\+w)\b/i },
-  { name: 'git-no-verify', re: /\bgit\s+(?:commit|push)\b[^\n;&|]*\s--no-verify\b|(?:^|[\s"'(=])--no-verify(?=$|[\s"'=])/i },
-];
+const TLS_ENV_DISABLE_RE =
+  /\bNODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]?0['"]?|\bGIT_SSL_NO_VERIFY\s*=\s*['"]?(?:1|true)['"]?/i;
+
+const GIT_NO_VERIFY_RE = /(?:^|[\s"'(=])--no-verify(?=$|[\s"'=;|&)])/i;
+
+function findUnsafeShellOp(command) {
+  const raw = String(command || '');
+  if (!raw) return null;
+
+  // 1. pipe-to-shell: curl/wget piped into sh/bash/zsh/dash/ksh/ash within the same pipeline
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.includes('|')) continue;
+    for (const chain of line.split(/;|&&|\|\|/)) {
+      if (!chain.includes('|')) continue;
+      const stages = chain.split('|');
+      let sawFetch = false;
+      for (const stage of stages) {
+        if (sawFetch && /^\s*(?:sudo\s+)?(?:ba|z|da|k|a)?sh\b/i.test(stage)) {
+          return 'pipe-to-shell';
+        }
+        if (/\b(?:curl|wget)\b/i.test(stage)) {
+          sawFetch = true;
+        }
+      }
+    }
+  }
+
+  // 2. tls-disabled-shell
+  if (TLS_ENV_DISABLE_RE.test(raw)) {
+    return 'tls-disabled-shell';
+  }
+  for (const line of raw.split(/\r?\n/)) {
+    const gitCfgIdx = line.search(/\bgit\s+config\b/i);
+    if (gitCfgIdx !== -1 && /\bhttp\.sslVerify\s+false\b/i.test(line.slice(gitCfgIdx))) {
+      return 'tls-disabled-shell';
+    }
+  }
+
+  // 3. segment-scoped checks: curl -k/--insecure & world-writable chmod
+  for (const seg of splitShellSegments(raw)) {
+    if (/\bcurl\b/i.test(seg) && /(?:^|\s)(?:-k|--insecure)\b/i.test(seg)) {
+      return 'tls-disabled-shell';
+    }
+    if (/\bchmod\s/i.test(seg) && /(?:^|\s)(?:0?777|a\+rwx|o\+w)(?=$|\s|[,;])/i.test(seg)) {
+      return 'world-writable-chmod';
+    }
+  }
+
+  // 4. git-no-verify
+  if (GIT_NO_VERIFY_RE.test(raw)) {
+    return 'git-no-verify';
+  }
+
+  return null;
+}
 
 const UNSAFE_CODE = [
   {
@@ -218,10 +355,13 @@ function resolveRealPathBestEffort(rawPath, cwd = process.cwd()) {
 }
 
 function sanitizeFilenameForCheck(base) {
-  return String(base || '')
-    .trim()
-    .replace(/:[^/]*$/, '')
-    .replace(/[. ]+$/, '');
+  let s = String(base || '').trim();
+  const lastSlash = s.lastIndexOf('/');
+  const colonIdx = s.indexOf(':', lastSlash + 1);
+  if (colonIdx !== -1) {
+    s = s.slice(0, colonIdx);
+  }
+  return s.replace(/(?<![. ])[. ]+$/, '');
 }
 
 function extractApplyPatchTargets(patchText) {
@@ -408,7 +548,7 @@ function extractShellMutatedPaths(command) {
   const raw = String(command || '');
   if (!raw.trim()) return targets;
 
-  const redirRe = /(?:^|[^<])(?:\d+|&)?(?:>>?|>\||<>)\s*("[^"]+"|'[^']+'|[^\s;&|]+)/g;
+  const redirRe = /(?:^|[^<])(?:(?<![0-9])\d{1,4}|&)?(?:>>?|>\||<>)\s*("[^"]+"|'[^']+'|[^\s;&|]+)/g;
   let m;
   while ((m = redirRe.exec(raw)) !== null) {
     const t = m[1];
@@ -501,7 +641,7 @@ function extractShellMutatedPaths(command) {
         for (const a of args.slice(1)) if (!a.startsWith('-')) pushTarget(`git ${sub}`, a);
       }
     } else if (['node', 'python', 'python3', 'ruby'].includes(cmd)) {
-      if (/\b(?:writeFile|writeFileSync|appendFile|appendFileSync|unlink|unlinkSync|rmSync|rmdirSync|renameSync|truncateSync|copyFileSync|symlinkSync|symlink|createWriteStream|os\.remove|os\.unlink|os\.symlink|shutil\.rmtree|Path\([^)]+\)\.write_|open\([^)]*['"][wax+])/i.test(seg)) {
+      if (hasInlineFsMutation(seg)) {
         const quoted = seg.match(/["']([^"'\n]+)["']/g) || [];
         for (const q of quoted) {
           const inner = q.slice(1, -1);
@@ -591,7 +731,7 @@ function findVibesTamper(toolName, toolInput = {}, cwd = process.cwd()) {
     }
 
     if (!/\.ai-audit/i.test(cmd)) return null;
-    if (!BASH_MUTATION_RE.test(cmd)) return null;
+    if (!hasBashMutation(cmd)) return null;
 
     const tokens = extractBashTokens(cmd);
     let sawAuditToken = false;
@@ -607,7 +747,7 @@ function findVibesTamper(toolName, toolInput = {}, cwd = process.cwd()) {
         }
       }
     }
-    if (!sawAuditToken && BASH_MUTATION_RE.test(cmd)) {
+    if (!sawAuditToken && hasBashMutation(cmd)) {
       return 'VIBES .ai-audit/ immutability blocked: mutating shell command references .ai-audit/.';
     }
   }
@@ -647,7 +787,7 @@ function findCrewPolicyTamper(toolName, toolInput = {}, cwd = process.cwd()) {
     }
 
     if (!/\.crew\.json/i.test(cmd)) return null;
-    if (!BASH_MUTATION_RE.test(cmd)) return null;
+    if (!hasBashMutation(cmd)) return null;
     const tokens = extractBashTokens(cmd);
     for (const tok of tokens) {
       if (!/\.crew\.json/i.test(tok)) continue;
@@ -656,7 +796,7 @@ function findCrewPolicyTamper(toolName, toolInput = {}, cwd = process.cwd()) {
         return 'Executive policy write-protection blocked: mutating shell command targets read-only .crew.json.';
       }
     }
-    if (BASH_MUTATION_RE.test(cmd)) {
+    if (hasBashMutation(cmd)) {
       return 'Executive policy write-protection blocked: mutating shell command references read-only .crew.json.';
     }
   }
@@ -669,7 +809,7 @@ function findUnconfirmedExternalSend(toolName, toolInput = {}, env = process.env
     return null;
   }
 
-  if (OUTBOUND_TOOL_NAME_RE.test(String(toolName || ''))) {
+  if (isOutboundToolName(toolName)) {
     return `ExternalMessage confirmation required: "${toolName}" is blocked until human confirms (set DEALMAKER_EXTERNAL_CONFIRMED=1 after explicit approval).`;
   }
 
@@ -729,10 +869,9 @@ function findUnsafeOps(toolName, toolInput = {}) {
   if (!text) return null;
 
   if (isShellTool(toolName)) {
-    for (const rule of UNSAFE_SHELL) {
-      if (rule.re.test(text)) {
-        return `Unsafe shell operation blocked (${rule.name}): risky shell pattern is disallowed.`;
-      }
+    const unsafeName = findUnsafeShellOp(text);
+    if (unsafeName) {
+      return `Unsafe shell operation blocked (${unsafeName}): risky shell pattern is disallowed.`;
     }
   }
 
@@ -940,7 +1079,7 @@ function findSingleOwnerOrStoreViolation(toolName, toolInput = {}, env = process
       }
     }
 
-    if (BASH_MUTATION_RE.test(cmd)) {
+    if (hasBashMutation(cmd)) {
       if (isWorker && /(?:^|[\s/'"=>(])\.dealmaker\.json\b/i.test(cmd)) {
         return 'Single-Owner store violation: worker subagents (DEALMAKER_ROLE=worker) cannot mutate .dealmaker.json via shell.';
       }

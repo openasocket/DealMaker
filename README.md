@@ -269,7 +269,7 @@ DealMaker ships **Dual Adaptive** assets — **Briefing Light** *(default)* and 
 
 | Asset | Briefing Light | Deal-Room Dark | Verified Dimensions |
 | :--- | :--- | :--- | :--- |
-| **Emblem / Logo** | [`assets/logo.png`](./assets/logo.png) · [`assets/logo.svg`](./assets/logo.svg) | [`assets/logo-dark.png`](./assets/logo-dark.png) · [`assets/logo-dark.svg`](./assets/logo-dark.svg) | `512×512` PNG · `512×512` SVG |
+| **Emblem / Logo** | [`assets/logo.png`](./assets/logo.png) · [`assets/logo.svg`](./assets/logo.svg) | [`assets/logo-dark.png`](./assets/logo-dark.png) · [`assets/logo-dark.svg`](./assets/logo-dark.svg) | `1024×1024` HiDPI PNG · `512×512` SVG |
 | **Brand Badge** | [`assets/badge.png`](./assets/badge.png) · [`assets/badge-quincy.png`](./assets/badge-quincy.png) | [`assets/badge-dark.png`](./assets/badge-dark.png) · [`assets/badge-quincy-dark.png`](./assets/badge-quincy-dark.png) | `480×160` PNG · `480×160` SVG |
 | **Widescreen Hero** | [`assets/hero-dual.png`](./assets/hero-dual.png) · [`assets/hero.png`](./assets/hero.png) | [`assets/hero-dual-dark.png`](./assets/hero-dual-dark.png) · [`assets/hero-dark.png`](./assets/hero-dark.png) | `1600×760` HiDPI PNG · `1200×420` SVG (`hero*.svg`) |
 | **Alter-Ego Portraits** | [`assets/quinn.png`](./assets/quinn.png) · [`assets/quincy.png`](./assets/quincy.png) · [`assets/quinn-sticker.png`](./assets/quinn-sticker.png) · [`assets/quincy-sticker.png`](./assets/quincy-sticker.png) | [`assets/quinn-dark.png`](./assets/quinn-dark.png) · [`assets/quincy-dark.png`](./assets/quincy-dark.png) | `1024×1024` HiDPI PNG · `512×512` SVG (`quinn*.svg`, `quincy*.svg`) |

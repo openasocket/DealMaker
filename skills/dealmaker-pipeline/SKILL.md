@@ -68,7 +68,7 @@ When invoked from a scheduled **Crew Spark (`✦`)** audit (`.crew/sparks.yaml`,
 
 ## 6. Output Format
 
-Present a concise Pipeline-Truth scorecard (active deals, weighted vs. verified forecast, flagged stage/probability/RedLine/MeasureUp gaps, VIBES read-only release status), emit `[DEALMAKER-DEAL]` for focus deals (and `[CREW-SYNC]` on `closed_won`), and end with the 3-line Quota Quinn footer:
+Present a concise Pipeline-Truth scorecard (active deals, weighted vs. verified forecast, flagged stage/probability/RedLine/MeasureUp gaps, VIBES read-only release status), emit `[DEALMAKER-DEAL]` for focus deals (and `[CREW-SYNC]` on `closed_won`), and end with the 3-line Quota Quincy footer:
 
 ```text
 ICP verdict: <summary of qualified vs. borderline/at-risk deals in pipeline>.

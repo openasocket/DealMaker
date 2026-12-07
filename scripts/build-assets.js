@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Zero-dependency deterministic Dual Adaptive brand asset generator for DealMaker (Quota Quinn: Quinn <-> Quincy).
+// Zero-dependency deterministic Dual Adaptive brand asset generator for DealMaker (Quota Quincy: Quincy <-> Quinn).
 // Uses only Node.js built-ins (fs, path, zlib) to produce crisp geometric SVGs, CRC32-verified RGBA PNGs,
 // and multi-size ICO favicons across Briefing Light (default) and Deal-Room Dark themes (Didot C✦ / Crew✦ harmony).
 
@@ -1367,7 +1367,7 @@ function drawPortraitOnCanvas(canvas, cx, cy, scale, alterEgo, theme) {
   canvas.fillNorthStar(cx + s * 0.31, cy - s * 0.31, s * 0.032, s * 0.011, '#FFFFFF');
 }
 
-function drawEmblemOnCanvas(canvas, cx, cy, size, theme, variant = 'quinn') {
+function drawEmblemOnCanvas(canvas, cx, cy, size, theme, variant = 'quincy') {
   const p = PALETTES[theme];
   const isQuincy = variant === 'quincy';
   const r = size * 0.44;
@@ -1409,14 +1409,14 @@ function drawEmblemOnCanvas(canvas, cx, cy, size, theme, variant = 'quinn') {
 // ---------------------------------------------------------------------------
 
 function renderLogoPng(theme) {
-  const sourcePath = path.join(ASSETS_DIR, theme === 'dark' ? 'quinn-dark.png' : 'quinn.png');
+  const sourcePath = path.join(ASSETS_DIR, theme === 'dark' ? 'quincy-dark.png' : 'quincy.png');
   if (fs.existsSync(sourcePath)) {
     return fs.readFileSync(sourcePath);
   }
   const p = PALETTES[theme];
   const c = new Canvas(512, 512);
   c.fillLinearGradient(p.ground, p.surface);
-  drawEmblemOnCanvas(c, 256, 256, 460, theme, 'quinn');
+  drawEmblemOnCanvas(c, 256, 256, 460, theme, 'quincy');
   c.fillCircle(412, 100, 22, p.crimson);
   c.fillNorthStar(412, 100, 13, 4.5, '#FFFFFF');
   return encodePng(c.width, c.height, c.data);
@@ -1434,9 +1434,9 @@ function renderHeroPng(theme) {
   c.fillRadialGlow(980, 210, 300, p.gold, theme === 'dark' ? 0.20 : 0.12);
   c.strokeRoundedRect(20, 20, 1160, 380, 24, 3, p.border);
   c.strokeRoundedRect(30, 30, 1140, 360, 18, 1.5, p.gold, 0.55);
-  drawEmblemOnCanvas(c, 195, 210, 250, theme, 'quinn');
-  drawRefreshedPortraitMedallion(c, 945, 210, 86, 'quinn', theme);
-  drawRefreshedPortraitMedallion(c, 1082, 210, 70, 'quincy', theme);
+  drawEmblemOnCanvas(c, 195, 210, 250, theme, 'quincy');
+  drawRefreshedPortraitMedallion(c, 945, 210, 86, 'quincy', theme);
+  drawRefreshedPortraitMedallion(c, 1082, 210, 70, 'quinn', theme);
   return encodePng(c.width, c.height, c.data);
 }
 
@@ -1536,7 +1536,7 @@ function renderSealPng(alterEgo, theme) {
     yOffsetRatio: 0.04,
   });
 
-  // Top Notary Banner Pill: DEALMAKER · QUOTA QUINN / QUINCY
+  // Top Notary Banner Pill: DEALMAKER · QUOTA QUINCY / QUINN
   const topW = 296;
   const topX = 256 - topW / 2;
   c.fillRoundedRect(topX, 58, topW, 38, 19, p.ground);
@@ -1560,7 +1560,7 @@ function renderSealPng(alterEgo, theme) {
   return encodePng(c.width, c.height, c.data);
 }
 
-function renderIconPng(size, alterEgo = 'quinn') {
+function renderIconPng(size, alterEgo = 'quincy') {
   const portrait = loadPortraitCutout(alterEgo, 'dark');
   if (portrait) {
     const c = new Canvas(size, size);
@@ -1604,7 +1604,7 @@ function northStarPath(cx, cy, rOut, rIn) {
 function renderLogoSvg(theme) {
   const p = PALETTES[theme];
   const themeId = escapeXml(theme);
-  const ariaLabel = escapeXml(`DealMaker Quota Quinn Logo (${p.name})`);
+  const ariaLabel = escapeXml(`DealMaker Quota Quincy Logo (${p.name})`);
   const monoFont = escapeXml(MONO_FONT);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="${ariaLabel}">
   <defs>
@@ -1614,17 +1614,17 @@ function renderLogoSvg(theme) {
     </linearGradient>
   </defs>
   <rect width="512" height="512" rx="72" fill="url(#bg-${themeId})"/>
-  <rect x="26" y="26" width="460" height="460" rx="58" fill="${escapeXml(p.surface)}" stroke="${escapeXml(p.primary)}" stroke-width="10"/>
-  <rect x="44" y="44" width="424" height="424" rx="44" fill="none" stroke="${escapeXml(p.gold)}" stroke-width="2.5" stroke-opacity="0.75"/>
-  <text x="218" y="302" text-anchor="middle" font-family="Didot, 'Bodoni MT', 'Playfair Display', Georgia, serif" font-size="238" font-weight="700" fill="${escapeXml(p.primary)}">${escapeXml('C')}</text>
-  <path d="${escapeXml(northStarPath(324, 212, 64, 18))}" fill="${escapeXml(p.gold)}"/>
+  <rect x="26" y="26" width="460" height="460" rx="58" fill="${escapeXml(p.surface)}" stroke="${escapeXml(p.gold)}" stroke-width="10"/>
+  <rect x="44" y="44" width="424" height="424" rx="44" fill="none" stroke="${escapeXml(p.primary)}" stroke-width="2.5" stroke-opacity="0.75"/>
+  <text x="218" y="302" text-anchor="middle" font-family="Didot, 'Bodoni MT', 'Playfair Display', Georgia, serif" font-size="238" font-weight="700" fill="${escapeXml(p.gold)}">${escapeXml('C')}</text>
+  <path d="${escapeXml(northStarPath(324, 212, 64, 18))}" fill="${escapeXml(p.primary)}"/>
   <rect x="276" y="286" width="22" height="42" rx="6" fill="${escapeXml(p.primary)}"/>
   <rect x="308" y="264" width="22" height="64" rx="6" fill="${escapeXml(p.gold)}"/>
   <rect x="340" y="240" width="22" height="88" rx="6" fill="${escapeXml(p.crimson)}"/>
   <circle cx="412" cy="100" r="24" fill="${escapeXml(p.crimson)}"/>
   <path d="${escapeXml(northStarPath(412, 100, 14, 4.5))}" fill="#FFFFFF"/>
   <text x="256" y="388" text-anchor="middle" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="38" font-weight="700" letter-spacing="4" fill="${escapeXml(p.ink)}">${escapeXml('DEALMAKER')}</text>
-  <text x="256" y="424" text-anchor="middle" font-family="${monoFont}" font-size="15" font-weight="600" letter-spacing="2.5" fill="${escapeXml(p.muted)}">${escapeXml('QUOTA QUINN · CREW✦')}</text>
+  <text x="256" y="424" text-anchor="middle" font-family="${monoFont}" font-size="15" font-weight="600" letter-spacing="2.5" fill="${escapeXml(p.muted)}">${escapeXml('QUOTA QUINCY · CREW✦')}</text>
 </svg>
 `;
 }
@@ -1632,7 +1632,7 @@ function renderLogoSvg(theme) {
 function renderHeroSvg(theme) {
   const p = PALETTES[theme];
   const themeId = escapeXml(theme);
-  const ariaLabel = escapeXml(`DealMaker Quota Quinn Hero Banner (${p.name})`);
+  const ariaLabel = escapeXml(`DealMaker Quota Quincy Hero Banner (${p.name})`);
   const monoFont = escapeXml(MONO_FONT);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-label="${ariaLabel}">
   <defs>
@@ -1650,25 +1650,25 @@ function renderHeroSvg(theme) {
   </g>
   <rect x="20" y="20" width="1160" height="380" rx="20" fill="none" stroke="${escapeXml(p.border)}" stroke-width="2.5"/>
   <rect x="30" y="30" width="1140" height="360" rx="14" fill="none" stroke="${escapeXml(p.gold)}" stroke-width="1.2" stroke-opacity="0.65"/>
-  <rect x="66" y="88" width="236" height="236" rx="34" fill="${escapeXml(p.surface)}" stroke="${escapeXml(p.primary)}" stroke-width="6"/>
-  <rect x="80" y="102" width="208" height="208" rx="24" fill="none" stroke="${escapeXml(p.gold)}" stroke-width="1.5" stroke-opacity="0.7"/>
-  <text x="164" y="246" text-anchor="middle" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="140" font-weight="700" fill="${escapeXml(p.primary)}">${escapeXml('C')}</text>
-  <path d="${escapeXml(northStarPath(232, 188, 38, 11))}" fill="${escapeXml(p.gold)}"/>
+  <rect x="66" y="88" width="236" height="236" rx="34" fill="${escapeXml(p.surface)}" stroke="${escapeXml(p.gold)}" stroke-width="6"/>
+  <rect x="80" y="102" width="208" height="208" rx="24" fill="none" stroke="${escapeXml(p.primary)}" stroke-width="1.5" stroke-opacity="0.7"/>
+  <text x="164" y="246" text-anchor="middle" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="140" font-weight="700" fill="${escapeXml(p.gold)}">${escapeXml('C')}</text>
+  <path d="${escapeXml(northStarPath(232, 188, 38, 11))}" fill="${escapeXml(p.primary)}"/>
   <rect x="202" y="240" width="14" height="26" rx="3" fill="${escapeXml(p.primary)}"/>
   <rect x="222" y="226" width="14" height="40" rx="3" fill="${escapeXml(p.gold)}"/>
   <rect x="242" y="210" width="14" height="56" rx="3" fill="${escapeXml(p.crimson)}"/>
   <text x="348" y="114" font-family="${monoFont}" font-size="14" font-weight="700" letter-spacing="3" fill="${escapeXml(p.gold)}">${escapeXml('GROWTH SQUAD · SALES & REVENUE CLOSER · CREW✦')}</text>
   <text x="348" y="182" font-family="Didot, 'Bodoni MT', 'Playfair Display', Georgia, serif" font-size="68" font-weight="700" fill="${escapeXml(p.ink)}">${escapeXml('DealMaker')}</text>
-  <text x="348" y="224" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="22" font-weight="600" fill="${escapeXml(p.muted)}">${escapeXml('Quota Quinn (Quinn ↔ Quincy) · Shipped-Truth Revenue Governance')}</text>
+  <text x="348" y="224" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="22" font-weight="600" fill="${escapeXml(p.muted)}">${escapeXml('Quota Quincy (Quincy ↔ Quinn) · Shipped-Truth Revenue Governance')}</text>
   <rect x="348" y="254" width="600" height="44" rx="10" fill="${escapeXml(p.surfaceAlt)}" stroke="${escapeXml(p.gold)}" stroke-width="1.5"/>
   <text x="648" y="281" text-anchor="middle" font-family="${monoFont}" font-size="15" font-weight="700" letter-spacing="2" fill="${escapeXml(p.ink)}">${escapeXml('ICP-QUALIFIED · VALUE-NOT-SPAM · PIPELINE-TRUTH')}</text>
   <rect x="348" y="314" width="388" height="36" rx="18" fill="${escapeXml(p.crimson)}"/>
   <path d="${escapeXml(northStarPath(372, 332, 8.5, 2.8))}" fill="#FFFFFF"/>
   <text x="390" y="337" font-family="${monoFont}" font-size="13.5" font-weight="700" letter-spacing="1.2" fill="#FFFFFF">${escapeXml('EXTERNALMESSAGE: CONFIRM-ALWAYS')}</text>
-  <circle cx="1054" cy="210" r="88" fill="${escapeXml(p.surface)}" stroke="${escapeXml(p.primary)}" stroke-width="5"/>
-  <circle cx="1054" cy="210" r="76" fill="none" stroke="${escapeXml(p.gold)}" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <circle cx="1054" cy="210" r="88" fill="${escapeXml(p.surface)}" stroke="${escapeXml(p.gold)}" stroke-width="5"/>
+  <circle cx="1054" cy="210" r="76" fill="none" stroke="${escapeXml(p.primary)}" stroke-width="1.5" stroke-dasharray="6 4"/>
   <text x="1054" y="206" text-anchor="middle" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="44" font-weight="700" fill="${escapeXml(p.ink)}">${escapeXml('Q✦')}</text>
-  <text x="1054" y="238" text-anchor="middle" font-family="${monoFont}" font-size="12" font-weight="700" letter-spacing="1.5" fill="${escapeXml(p.primary)}">${escapeXml('QUINN ↔ QUINCY')}</text>
+  <text x="1054" y="238" text-anchor="middle" font-family="${monoFont}" font-size="12" font-weight="700" letter-spacing="1.5" fill="${escapeXml(p.gold)}">${escapeXml('QUINCY ↔ QUINN')}</text>
 </svg>
 `;
 }
@@ -1844,20 +1844,22 @@ function buildAllAssets(options = {}) {
     written.push(writeBinary(`assets/hero${suffix}.png`, renderHeroPng(theme), writeOpts));
   }
 
-  // 2. Alter-Ego Avatars (Quinn & Quincy, Light & Dark)
-  for (const alterEgo of ['quinn', 'quincy']) {
+  // 2. Alter-Ego Avatars (Quincy default & Quinn switchable, Light & Dark)
+  for (const alterEgo of ['quincy', 'quinn']) {
     for (const [theme, suffix] of [['light', ''], ['dark', '-dark']]) {
       written.push(writeUtf8(`assets/${alterEgo}${suffix}.svg`, renderAvatarSvg(alterEgo, theme)));
       written.push(writeBinary(`assets/${alterEgo}${suffix}.png`, renderAvatarPng(alterEgo, theme), writeOpts));
     }
   }
 
-  // 3. Badges & Seals (Both Alter-Egos, Light & Dark)
+  // 3. Badges & Seals (Quincy default + explicit Quincy & Quinn variants, Light & Dark)
   const badgeSealTargets = [
-    ['quinn', 'light', ''],
-    ['quinn', 'dark', '-dark'],
+    ['quincy', 'light', ''],
+    ['quincy', 'dark', '-dark'],
     ['quincy', 'light', '-quincy'],
     ['quincy', 'dark', '-quincy-dark'],
+    ['quinn', 'light', '-quinn'],
+    ['quinn', 'dark', '-quinn-dark'],
   ];
   for (const [alterEgo, theme, suffix] of badgeSealTargets) {
     written.push(writeUtf8(`assets/badge${suffix}.svg`, renderBadgeSvg(alterEgo, theme)));
@@ -1866,37 +1868,32 @@ function buildAllAssets(options = {}) {
     written.push(writeBinary(`assets/seal${suffix}.png`, renderSealPng(alterEgo, theme), writeOpts));
   }
 
-  // 4. Icons & Multi-Size Favicons (Quinn default + Quincy variant + root favicon.ico)
-  const fav16 = renderIconPng(16, 'quinn');
-  const fav32 = renderIconPng(32, 'quinn');
-  const fav48 = renderIconPng(48, 'quinn');
-  const quinn512 = renderIconPng(512, 'quinn');
+  // 4. Icons & Multi-Size Favicons (Quincy default + Quinn variant + root favicon.ico)
+  const fav16 = renderIconPng(16, 'quincy');
+  const fav32 = renderIconPng(32, 'quincy');
+  const fav48 = renderIconPng(48, 'quincy');
   const quincy512 = renderIconPng(512, 'quincy');
+  const quinn512 = renderIconPng(512, 'quinn');
 
   written.push(writeBinary('assets/icons/favicon-16x16.png', fav16, writeOpts));
   written.push(writeBinary('assets/icons/favicon-32x32.png', fav32, writeOpts));
   written.push(writeBinary('assets/icons/favicon-48x48.png', fav48, writeOpts));
-  written.push(writeBinary('assets/icons/apple-touch-icon.png', renderIconPng(180, 'quinn'), writeOpts));
-  written.push(writeBinary('assets/icons/icon-192.png', renderIconPng(192, 'quinn'), writeOpts));
-  written.push(writeBinary('assets/icons/icon-512.png', quinn512, writeOpts));
-  written.push(writeBinary('assets/icons/icon-1024.png', renderIconPng(1024, 'quinn'), writeOpts));
-  written.push(writeBinary('assets/icons/quinn-icon-512.png', quinn512, writeOpts));
+  written.push(writeBinary('assets/icons/apple-touch-icon.png', renderIconPng(180, 'quincy'), writeOpts));
+  written.push(writeBinary('assets/icons/icon-192.png', renderIconPng(192, 'quincy'), writeOpts));
+  written.push(writeBinary('assets/icons/icon-512.png', quincy512, writeOpts));
+  written.push(writeBinary('assets/icons/icon-1024.png', renderIconPng(1024, 'quincy'), writeOpts));
   written.push(writeBinary('assets/icons/quincy-icon-512.png', quincy512, writeOpts));
+  written.push(writeBinary('assets/icons/quinn-icon-512.png', quinn512, writeOpts));
 
-  const quinnIco = encodeIco([
+  const quincyIco = encodeIco([
     { width: 16, height: 16, png: fav16 },
     { width: 32, height: 32, png: fav32 },
     { width: 48, height: 48, png: fav48 },
   ]);
-  const quincyIco = encodeIco([
-    { width: 16, height: 16, png: renderIconPng(16, 'quincy') },
-    { width: 32, height: 32, png: renderIconPng(32, 'quincy') },
-    { width: 48, height: 48, png: renderIconPng(48, 'quincy') },
-  ]);
 
   written.push(writeBinary('assets/icons/quincy-favicon.ico', quincyIco, writeOpts));
-  written.push(writeBinary('assets/favicon.ico', quinnIco, writeOpts));
-  written.push(writeBinary('favicon.ico', quinnIco, writeOpts));
+  written.push(writeBinary('assets/favicon.ico', quincyIco, writeOpts));
+  written.push(writeBinary('favicon.ico', quincyIco, writeOpts));
 
   return written;
 }

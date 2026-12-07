@@ -1,4 +1,4 @@
-// DealMaker (Quota Quinn: Quinn <-> Quincy) native plugin for OpenCode & Kilo Code.
+// DealMaker (Quota Quincy: Quincy <-> Quinn) native plugin for OpenCode & Kilo Code.
 // Loads bundled DealMaker skills, registers the /dealmaker command (delegating to parseCommand
 // and handleSubcommand), hooks context & compaction with compact .dealmaker.json digest (<= 800 tokens)
 // + Deviation-Driven $CREW_CONFIG_DIR 3-Tier Memory (<= 1,500-2,500 tokens), and exposes server().
@@ -127,7 +127,7 @@ export default {
         registry.add({
           name: 'dealmaker',
           description:
-            'Manage DealMaker (Quota Quinn) level, persona (quinn|quincy), ICP, deals, pipeline truth, RainMaker inbox, pushback, and 3-Tier Memory',
+            'Manage DealMaker (Quota Quincy) level, persona (quincy|quinn), ICP, deals, pipeline truth, RainMaker inbox, pushback, and 3-Tier Memory',
           execute: async ({ prompt }) => {
             const rawText = (prompt && prompt.text) || '';
             const parsed = parseCommand(`/dealmaker ${rawText}`.trim());

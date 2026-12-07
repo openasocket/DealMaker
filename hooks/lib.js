@@ -1,6 +1,6 @@
 'use strict';
-// Shared runtime helpers for every DealMaker (Quota Quinn) hook:
-// levels, personas (quinn|quincy), unified $CREW_CONFIG_DIR resolver, per-session atomic state,
+// Shared runtime helpers for every DealMaker (Quota Quincy) hook:
+// levels, personas (quincy|quinn), unified $CREW_CONFIG_DIR resolver, per-session atomic state,
 // guard telemetry counters, bounded hook I/O, and 13-persona ensemble exports.
 // Zero external dependencies, no network calls, writes only its own state files.
 
@@ -37,8 +37,8 @@ const {
 
 const LEVELS = ['lite', 'full', 'paranoid'];
 const DEFAULT_LEVEL = 'full';
-const PERSONAS = ['quinn', 'quincy'];
-const DEFAULT_PERSONA = 'quinn';
+const PERSONAS = ['quincy', 'quinn'];
+const DEFAULT_PERSONA = 'quincy';
 const MAX_INPUT = 4 * 1024 * 1024;
 
 function normalizeLevel(value) {
@@ -49,13 +49,14 @@ function normalizeLevel(value) {
 
 function normalizePersona(value) {
   const v = String(value || '').trim().toLowerCase();
-  if (v === 'quinn' || v === 'quota' || v === 'quota-quinn' || v === 'quota_quinn') return 'quinn';
-  if (v === 'quincy' || v === 'quota-quincy' || v === 'quota_quincy') return 'quincy';
+  if (v === 'quincy' || v === 'quota' || v === 'quota-quincy' || v === 'quota_quincy') return 'quincy';
+  if (v === 'quinn' || v === 'quota-quinn' || v === 'quota_quinn') return 'quinn';
   return null;
 }
 
 function personaLabel(persona) {
-  return normalizePersona(persona) === 'quincy' ? 'Quota Quinn (Quincy)' : 'Quota Quinn (Quinn)';
+  const resolved = normalizePersona(persona) || DEFAULT_PERSONA;
+  return resolved === 'quinn' ? 'Quota Quinn' : 'Quota Quincy';
 }
 
 function homeDir(env = process.env) {
@@ -343,7 +344,7 @@ function rules(level = DEFAULT_LEVEL, persona = DEFAULT_PERSONA) {
   const label = personaLabel(persona);
   return (
     `DEALMAKER MODE ACTIVE (${label}), level: ${normalizedLevel}. ` +
-    'Switch: /dealmaker|/quota|/quinn|/quincy [lite|full|paranoid|off].\n\n' +
+    'Switch: /dealmaker|/quota|/quincy|/quinn [lite|full|paranoid|off].\n\n' +
     body.trim()
   );
 }

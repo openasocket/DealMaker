@@ -1,6 +1,6 @@
 'use strict';
 const _act = require('./activation');
-// DealMaker (Quota Quinn) PreToolUse Gatekeeper Guard (hooks/guard.js).
+// DealMaker (Quota Quincy) PreToolUse Gatekeeper Guard (hooks/guard.js).
 // Enforces VIBES .ai-audit/ immutability (including symlink realpath & ln -s source args),
 // .crew.json executive policy write-protection (including symlink realpath & ln -s source args),
 // Codex apply_patch & Grok tool coverage, single-owner .dealmaker.json / sibling Crew store /

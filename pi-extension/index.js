@@ -1,4 +1,4 @@
-// DealMaker (Quota Quinn: Quinn <-> Quincy) native extension for Pi and Oh My Pi (omp).
+// DealMaker (Quota Quincy: Quincy <-> Quinn) native extension for Pi and Oh My Pi (omp).
 // Renders live TUI status strip, registers /dealmaker, /quota, and all 6 /dealmaker-* branch
 // skill commands with argument completions (including unified 3-Tier Memory Inspector verbs),
 // and injects 13-persona ensemble-aware rules, compact .dealmaker.json digest (<= 800 tokens),
@@ -50,8 +50,8 @@ const BASE_COMPLETIONS = [
   'ultra',
   'off',
   'status',
-  'persona quinn',
   'persona quincy',
+  'persona quinn',
   'icp ',
   'deal list',
   'deal add ',
@@ -151,7 +151,7 @@ export function buildPiContextBundle(activeLevel, cwd = process.cwd(), env = pro
 
 export function formatStatusStripText({
   activeLevel = DEFAULT_LEVEL,
-  persona = 'quinn',
+  persona = 'quincy',
   activeDeals = 0,
   guardBlocks = 0,
   agentBusy = false,
@@ -203,7 +203,7 @@ export default function registerDealmakerPi(host) {
 
   const commandSpec = {
     description:
-      'Configure DealMaker (Quota Quinn) level (lite|full|paranoid|off), persona (quinn|quincy), ICP, deals, pipeline truth, RainMaker inbox, pushback, 3-Tier Memory, or git sharing',
+      'Configure DealMaker (Quota Quincy) level (lite|full|paranoid|off), persona (quincy|quinn), ICP, deals, pipeline truth, RainMaker inbox, pushback, 3-Tier Memory, or git sharing',
     getArgumentCompletions: (prefix) => {
       const p = String(prefix || '').trimStart().toLowerCase();
       return BASE_COMPLETIONS
@@ -243,7 +243,7 @@ export default function registerDealmakerPi(host) {
       }
 
       ctx?.ui?.notify?.(
-        'Usage: /dealmaker [lite|full|paranoid|off|status|persona quinn|quincy|icp|deal|notpromise|pipeline|inbox|pushback|memory inspect|pin|edit|forget|reset|crew|share on|off]',
+        'Usage: /dealmaker [lite|full|paranoid|off|status|persona quincy|quinn|icp|deal|notpromise|pipeline|inbox|pushback|memory inspect|pin|edit|forget|reset|crew|share on|off]',
         'warning'
       );
     },

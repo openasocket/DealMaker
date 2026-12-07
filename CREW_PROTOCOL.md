@@ -1,6 +1,6 @@
 # Crew Universe Architecture, Inter-Agent Wire Protocol & Unified 3-Tier Memory Contract
 
-This document defines the inter-agent protocol, exact 13-persona ensemble order, single-owner state storage, shared lock-free intake queue, canonical wire envelopes (`[DEALMAKER-DEAL]`, `[CREW-PUSHBACK]`, `[CREW-SYNC]`), **Crew Spark (`✦`)** automation rails, and the unified `$CREW_CONFIG_DIR` **3-Tier Memory & Self-Improvement Framework** for the **13-Persona Universal Crew Universe**, with complete schemas and enforcement rules for **`DealMaker`** (`Quota Quinn`: Quinn ↔ Quincy).
+This document defines the inter-agent protocol, exact 13-persona ensemble order, single-owner state storage, shared lock-free intake queue, canonical wire envelopes (`[DEALMAKER-DEAL]`, `[CREW-PUSHBACK]`, `[CREW-SYNC]`), **Crew Spark (`✦`)** automation rails, and the unified `$CREW_CONFIG_DIR` **3-Tier Memory & Self-Improvement Framework** for the **13-Persona Universal Crew Universe**, with complete schemas and enforcement rules for **`DealMaker`** (`Quota Quincy`: Quincy ↔ Quinn).
 
 ---
 
@@ -46,7 +46,7 @@ const CREW_PIPELINE_ORDER = [
 | 10 | **`UserChamp`** (`/userchamp`) | **Rescue Ray / Rae** | Ship & Run — Customer Success & Support | Dual Adaptive | `.userchamp.json` | `[USERCHAMP-CASE]` | Empathetic-Not-Robotic · Repro-Verified · Closed-Loop |
 | 11 | **`RedLine`** (`/redline`) | **Juris Jules** *(Julian ↔ Julia)* | Ship & Run — Legal, Privacy & Policy Readiness | Dual Adaptive | `.redline.json` | `[REDLINE-CHECK]` | Policy-Matches-Code · License-Clean · Regulatory-Ready |
 | 12 | **`MeasureUp`** (`/measureup`) | **Delta Dave / Dana** | Growth — Data, Analytics & Unit Economics | Dual Adaptive | `.measureup.json` | `[MEASUREUP-METRIC]` | Instrumented-Clean · Statistically-Honest · Margin-Positive |
-| **13** | **`DealMaker`** (`/dealmaker`) | **Quota Quinn** *(Quinn ↔ Quincy)* | **Growth — Sales & Revenue Closer (B2B/Partnerships)** | **Dual Adaptive** *(Briefing Light default / Deal-Room Dark · Didot `C✦` / `Crew✦`)* | **`.dealmaker.json`** | **`[DEALMAKER-DEAL]`** | **ICP-Qualified · Value-Not-Spam · Pipeline-Truth** |
+| **13** | **`DealMaker`** (`/dealmaker`) | **Quota Quincy** *(Quincy ↔ Quinn)* | **Growth — Sales & Revenue Closer (B2B/Partnerships)** | **Dual Adaptive** *(Briefing Light default / Deal-Room Dark · Didot `C✦` / `Crew✦`)* | **`.dealmaker.json`** | **`[DEALMAKER-DEAL]`** | **ICP-Qualified · Value-Not-Spam · Pipeline-Truth** |
 
 ---
 
@@ -54,7 +54,7 @@ const CREW_PIPELINE_ORDER = [
 
 1. **Standalone Independence, Dynamic §4.5 Registry & 9-Harness Ensemble Coexistence:** `DealMaker` (`openasocket/DealMaker`) installs and operates standalone across all 9 harnesses (`claude`, `codex`, `grok`, `antigravity`, `gemini`, `copilot`, `pi`, `opencode`, `cursor`) with zero dependency on other Crew plugins. `hooks/ensemble.js` dynamically discovers registered personas from `$CREW_CONFIG_DIR/registry/personas/*.json` merged with the 13 built-in universal priorities (`10`..`130`), clamping non-core personas to `pipelinePriority >= 200` and rejecting reserved IDs (`crew`, `ai-audit`), symlinks, oversized descriptors, or sensitive content. It uses Layer-2 `<1 ms` runtime harness scoping (`detectHarness()` / `CREW_HARNESS` override) to scan only the active harness plus workspace stores, elects a deterministic Ensemble Leader, suppresses competing reply footers, and injects a compact `Crew Peers [active]` summary once per session.
 2. **Single-Owner State Rule & Immutable Policy Protection (`hooks/guard.js`):**
-   - `DealMaker` (`Quota Quinn`) is the **sole writer** to `.dealmaker.json`. Worker subagents (`DEALMAKER_ROLE=worker`) are blocked from mutating `.dealmaker.json`.
+   - `DealMaker` (`Quota Quincy`) is the **sole writer** to `.dealmaker.json`. Worker subagents (`DEALMAKER_ROLE=worker`) are blocked from mutating `.dealmaker.json`.
    - `DealMaker` treats **`.ai-audit/`** (VIBES provenance — read-only interop) and **`.crew.json`** (Executive policy, `escalationThreshold`, `alwaysConfirmActions`, and compliance enclave locks) as **strictly read-only**. `hooks/guard.js` blocks all file/patch/shell mutations against immutable `.ai-audit/` provenance paths (`manifest.json`, `annotations.jsonl`, `audit.db*`, `.session_state.json`, `blobs/`, `attestations/`, `incidents/`, `evidence/`, `wal/`, failing closed on unknown paths) while permitting VIBES's 3 operator-editable subpaths (`config.json`, `iocs.d/**`, `extensions/**`), and resolves symlinks (`fs.realpathSync`) plus `ln -s` source arguments against both `.ai-audit/` and `.crew.json`.
    - `DealMaker` never directly mutates any of the 12 built-in sibling Crew stores (`.headhoncho.json`, `.rainmaker.json`, `.propellerhead.json`, `.neckbeard.json`, `.hipster.json`, `.edgelord.json`, `.infrasmith.json`, `.storyteller.json`, `.cloutchaser.json`, `.userchamp.json`, `.redline.json`, `.measureup.json`) or any dynamically registered peer store from `$CREW_CONFIG_DIR/registry/personas/*.json` — `hooks/guard.js` unconditionally hard-blocks file-tool and shell mutations against all of them.
 3. **Lock-Free PM Intake Queue (`.rainmaker-inbox.jsonl`):**
@@ -152,7 +152,7 @@ Committed to Git by default (`shared: true`; `/dealmaker share off` moves it loc
 ```json
 {
   "shared": true,
-  "persona": "quinn",
+  "persona": "quincy",
   "themePosture": "dual-adaptive",
   "compartment": "commercial",
   "enclaveId": null,
@@ -222,7 +222,7 @@ Pipeline truth: Discovery stage (35% probability); blocked from Proposal until c
 
 ### 5.2 Executive Escalation & Pushback — `[CREW-PUSHBACK]`
 
-When an instruction or deal request violates `ICP-Qualified`, `Value-Not-Spam`, `Pipeline-Truth`, `ExternalMessage` confirmation, or `RedLine`/`MeasureUp` commercial/compliance floors, Quota Quinn emits a canonical `[CREW-PUSHBACK]` card for `EscalationFilter` and `HeadHoncho` (`Mandate Mike / Michele`) / The Executive:
+When an instruction or deal request violates `ICP-Qualified`, `Value-Not-Spam`, `Pipeline-Truth`, `ExternalMessage` confirmation, or `RedLine`/`MeasureUp` commercial/compliance floors, Quota Quincy emits a canonical `[CREW-PUSHBACK]` card for `EscalationFilter` and `HeadHoncho` (`Mandate Mike / Michele`) / The Executive:
 
 ```text
 [CREW-PUSHBACK id=PB-DM-01 from=dealmaker severity=critical]

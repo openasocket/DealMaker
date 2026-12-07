@@ -75,7 +75,7 @@ function assertWithin(actual, expected, tolerance, label) {
 function seedBenchmarkWorkspace(cwd) {
   writeJson(cwd, '.dealmaker.json', {
     shared: true,
-    persona: 'quinn',
+    persona: 'quincy',
     compartment: 'commercial',
     externalSendPolicy: 'confirm-always',
     icpDefinition: {

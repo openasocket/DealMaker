@@ -8,6 +8,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const ensemble = require('../hooks/ensemble');
+const lib = require('../hooks/lib');
 const ledger = require('../hooks/ledger');
 const memory = require('../hooks/memory');
 const guard = require('../hooks/guard');
@@ -322,7 +323,7 @@ describe('DealMaker Hooks, Ensemble, Ledger, Handoffs, Guard, Prompt & Installer
         summary: `Need SAML SCIM sync for buyer@example.org https://docs.example.org ${'gap-evidence '.repeat(360)}`,
       });
       assert.equal(inboxRec.from, 'dealmaker');
-      assert.equal(inboxRec.persona, 'Quota Quinn');
+      assert.equal(inboxRec.persona, 'Quota Quincy');
 
       const inboxPath = path.join(sb.cwd, '.rainmaker-inbox.jsonl');
       const inboxRaw = fs.readFileSync(inboxPath, 'utf8');
@@ -852,7 +853,7 @@ describe('DealMaker Hooks, Ensemble, Ledger, Handoffs, Guard, Prompt & Installer
         file_path: '.dealmaker.json',
         content: JSON.stringify({
           shared: true,
-          persona: 'quinn',
+          persona: 'quincy',
           compartment: 'commercial',
           externalSendPolicy: 'confirm-always',
           deals: [],
@@ -1008,16 +1009,70 @@ describe('DealMaker Hooks, Ensemble, Ledger, Handoffs, Guard, Prompt & Installer
       assert.match(pipeOut, /PIPELINE-TRUTH SCORECARD/);
 
       const sessCtx = sessionStart.buildSessionContext({ session_id: 'sess-1', cwd: sb.cwd }, sb.env);
-      assert.match(sessCtx, /DEALMAKER MODE ACTIVE/);
+      assert.match(sessCtx, /DEALMAKER MODE ACTIVE \(Quota Quincy\)/);
       assert.match(sessCtx, /DealMaker Digest/);
 
       const subCtx = subagentStart.buildSubagentContext({ session_id: 'sess-1', cwd: sb.cwd }, sb.env);
-      assert.match(subCtx, /DEALMAKER SUBAGENT BRIEF/);
+      assert.match(subCtx, /DEALMAKER SUBAGENT BRIEF \(Quota Quincy/);
       assert.match(subCtx, /ExternalMessage Confirmation Lock/);
       assert.equal(
         subagentStart.buildSubagentContext({ session_id: 'sess-1', cwd: sb.cwd }, { ...sb.env, DEALMAKER_SUBAGENTS: '0' }),
         ''
       );
+    });
+
+    it('defaults to Quota Quincy (quincy) while keeping Quota Quinn (quinn) fully switchable', () => {
+      assert.deepEqual(lib.PERSONAS, ['quincy', 'quinn']);
+      assert.equal(lib.DEFAULT_PERSONA, 'quincy');
+      assert.equal(lib.defaultPersona(sb.env), 'quincy');
+      assert.equal(lib.normalizePersona('quota'), 'quincy');
+      assert.equal(lib.normalizePersona('quincy'), 'quincy');
+      assert.equal(lib.normalizePersona('quinn'), 'quinn');
+      assert.equal(lib.personaLabel(), 'Quota Quincy');
+      assert.equal(lib.personaLabel('quincy'), 'Quota Quincy');
+      assert.equal(lib.personaLabel('quinn'), 'Quota Quinn');
+
+      // Ledger default & handoff metadata default to Quota Quincy
+      assert.equal(ledger.defaultLedger().persona, 'quincy');
+      assert.equal(ledger.sanitizeLedger({}).persona, 'quincy');
+      assert.equal(ledger.sanitizeLedger({ persona: 'quinn' }).persona, 'quinn');
+      const handoff = ledger.buildUserChampHandoff(
+        { id: 'DEAL-99', accountSlug: 'acct-demo', stage: 'closed_won', verifiedExitCriteria: 'Signed' },
+        { shippedCapabilities: ['PreToolUse guard'] }
+      );
+      assert.equal(handoff.persona, 'Quota Quincy');
+
+      // Switch to Quinn via /quinn and back to Quincy via /dealmaker persona quincy
+      const toQuinn = promptHook.handleSubcommand(
+        promptHook.parseCommand('/quinn'),
+        sb.cwd,
+        sb.env,
+        'sess-persona'
+      );
+      assert.match(toQuinn, /switched to Quota Quinn/);
+      assert.equal(ledger.readLedger(sb.cwd, sb.env).persona, 'quinn');
+      assert.equal(
+        sessionStart.resolveActivePersona('sess-persona', sb.cwd, ledger.readLedger(sb.cwd, sb.env), sb.env),
+        'quinn'
+      );
+      const quinnCtx = sessionStart.buildSessionContext({ session_id: 'sess-persona', cwd: sb.cwd }, sb.env);
+      assert.match(quinnCtx, /DEALMAKER MODE ACTIVE \(Quota Quinn\)/);
+
+      const backToQuincy = promptHook.handleSubcommand(
+        promptHook.parseCommand('/dealmaker persona quincy'),
+        sb.cwd,
+        sb.env,
+        'sess-persona'
+      );
+      assert.match(backToQuincy, /switched to Quota Quincy/);
+      assert.equal(ledger.readLedger(sb.cwd, sb.env).persona, 'quincy');
+      assert.equal(
+        sessionStart.resolveActivePersona('sess-persona', sb.cwd, ledger.readLedger(sb.cwd, sb.env), sb.env),
+        'quincy'
+      );
+
+      // Env var override to Quinn works cleanly when no session file is set
+      assert.equal(lib.defaultPersona({ ...sb.env, DEALMAKER_PERSONA: 'quinn' }), 'quinn');
     });
   });
 

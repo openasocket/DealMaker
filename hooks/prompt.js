@@ -1,7 +1,7 @@
 'use strict';
 const _act = require('./activation');
-// UserPromptSubmit command parser & dispatcher for DealMaker (Quota Quinn: Quinn <-> Quincy).
-// Parses /dealmaker, /quota, /quinn, /quincy (plus @ and $ prefixes, stop dealmaker / dealmaker off / quota off,
+// UserPromptSubmit command parser & dispatcher for DealMaker (Quota Quincy: Quincy <-> Quinn).
+// Parses /dealmaker, /quota, /quincy, /quinn (plus @ and $ prefixes, stop dealmaker / dealmaker off / quota off,
 // and /dealmaker-{icp,outreach,discovery,proposal,pipeline,memory} skill shortcuts).
 // Exports { parseCommand, handleSubcommand } and runs main() when executed directly.
 
@@ -141,16 +141,16 @@ function parseCommand(prompt) {
     return { action: 'skill', skill, args };
   }
 
-  // Direct bare persona toggle: /quinn, /quincy (with @ or $ prefix)
-  if (/^[/@$]quinn(?:\s*)$/i.test(raw)) {
-    return { action: 'persona', value: 'quinn' };
-  }
+  // Direct bare persona toggle: /quincy, /quinn (with @ or $ prefix)
   if (/^[/@$]quincy(?:\s*)$/i.test(raw)) {
     return { action: 'persona', value: 'quincy' };
   }
+  if (/^[/@$]quinn(?:\s*)$/i.test(raw)) {
+    return { action: 'persona', value: 'quinn' };
+  }
 
-  // Primary slash/prefix invocation: /dealmaker, /quota, /quinn, /quincy
-  const m = raw.match(/^[/@$](?:dealmaker(?::dealmaker)?|quota|quinn|quincy)(?:\s+([\s\S]+))?$/i);
+  // Primary slash/prefix invocation: /dealmaker, /quota, /quincy, /quinn
+  const m = raw.match(/^[/@$](?:dealmaker(?::dealmaker)?|quota|quincy|quinn)(?:\s+([\s\S]+))?$/i);
   if (!m) return null;
   if (!m[1]) return 'on';
 
@@ -343,7 +343,7 @@ function handleSubcommand(cmd, cwd = process.cwd(), env = process.env, sessionId
     const cfg = readLedger(cwd, env);
     if (!cmd.value) {
       const cur = resolveActivePersona(sessionId, cwd, cfg, env);
-      return `DEALMAKER persona is currently ${personaLabel(cur)}. Switch with /dealmaker persona quinn|quincy or /quinn / /quincy. Confirm in one short line.`;
+      return `DEALMAKER persona is currently ${personaLabel(cur)}. Switch with /dealmaker persona quincy|quinn or /quincy / /quinn. Confirm in one short line.`;
     }
     const saved = writeLedger(cwd, { persona: cmd.value }, env);
     if (sessionId) {
@@ -672,7 +672,7 @@ function _handleActivatedPrompt(input, env = process.env) {
 
   // 2. Ordinary prompt (no /<persona> command)
   if (!cmd) {
-    if (_act.isPersonaBranchSlash('dealmaker', ["quota","quinn","quincy"], promptText)) {
+    if (_act.isPersonaBranchSlash('dealmaker', ["quota","quincy","quinn"], promptText)) {
       _act.writePersonaSessionState('dealmaker', sessionId, { oneShot: true, oneShotLevel: actBefore.active ? actBefore.level : defLvl }, safeEnv, sDir);
       return '';
     }
@@ -751,7 +751,7 @@ async function main() {
   if (cmd === 'unknown') {
     emitContext(
       'UserPromptSubmit',
-      `DEALMAKER: unknown command or level. Use lite, full, paranoid (ultra), off, persona quinn|quincy, icp [summary], deal [list|add|stage], notpromise [item], pipeline, inbox <summary>, pushback <critical|strategic|hard-block> <summary>, memory [inspect|pin|unpin|edit|forget|reset], crew, or share [on|off]. Level stays ${current}.`
+      `DEALMAKER: unknown command or level. Use lite, full, paranoid (ultra), off, persona quincy|quinn, icp [summary], deal [list|add|stage], notpromise [item], pipeline, inbox <summary>, pushback <critical|strategic|hard-block> <summary>, memory [inspect|pin|unpin|edit|forget|reset], crew, or share [on|off]. Level stays ${current}.`
     );
     return;
   }

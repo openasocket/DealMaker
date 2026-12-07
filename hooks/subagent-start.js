@@ -1,7 +1,7 @@
 'use strict';
 const _act = require('./activation');
 // SubagentStart: session context does not automatically propagate to spawned child subagents.
-// Inject compact DealMaker (Quota Quinn) gates (ICP-Qualified, Value-Not-Spam, Pipeline-Truth),
+// Inject compact DealMaker (Quota Quincy) gates (ICP-Qualified, Value-Not-Spam, Pipeline-Truth),
 // ExternalMessage confirmation lock, [CREW-PUSHBACK] trigger rules, roadmapDoNotPromise,
 // compact store digest (<= 800 tokens / 2400 chars), and Deviation-Driven top-K memory slice
 // (<= 1,500-2,500 tokens / 6000 chars). Set DEALMAKER_SUBAGENTS=0 to disable.

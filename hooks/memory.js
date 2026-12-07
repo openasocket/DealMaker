@@ -1,5 +1,5 @@
 'use strict';
-// Unified Crew Universe 3-Tier Memory & Self-Improvement Engine for DealMaker (Quota Quinn).
+// Unified Crew Universe 3-Tier Memory & Self-Improvement Engine for DealMaker (Quota Quincy).
 // Rooted at $CREW_CONFIG_DIR (~/.config/crew default, overridable via CREW_CONFIG_DIR env var).
 // Zero external dependencies; enforces < 4096-byte LF-only JSONL records, Hard Compliance
 // Compartment Wall (commercial vs cmmc/finsec/hipaa enclaves), Memory Write Authority

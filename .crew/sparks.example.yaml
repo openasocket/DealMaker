@@ -1,4 +1,4 @@
-# Crew Spark (✦) Automation Template for DealMaker (Quota Quinn)
+# Crew Spark (✦) Automation Template for DealMaker (Quota Quincy)
 # Copy to `.crew/sparks.yaml` and run via `crew spark`.
 # Backward-compatibility note: DealMaker also supports optional read-fallback
 # from `.maestro/cue.yaml` (using `{{CUE_*}}` variables) when present, while

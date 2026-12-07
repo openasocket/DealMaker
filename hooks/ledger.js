@@ -1,5 +1,5 @@
 'use strict';
-// DealMaker (Quota Quinn) Single-Owner Deal Ledger (.dealmaker.json), Cross-Persona Handoff Validators,
+// DealMaker (Quota Quincy) Single-Owner Deal Ledger (.dealmaker.json), Cross-Persona Handoff Validators,
 // Read-Only VIBES Interop, Lock-Free .rainmaker-inbox.jsonl Appender, and Canonical Wire Envelopes.
 // Zero external dependencies (Node.js built-ins + ./lib, ./ensemble, ./memory).
 
@@ -1040,7 +1040,7 @@ function buildUserChampHandoff(deal = {}, ledger = {}) {
   return {
     from: 'dealmaker',
     to: 'userchamp',
-    persona: 'Quota Quinn',
+    persona: 'Quota Quincy',
     dealId,
     accountSlug,
     segment,
@@ -1165,7 +1165,7 @@ function readVibesSummary(root = process.cwd()) {
 function defaultLedger() {
   return {
     shared: true,
-    persona: 'quinn',
+    persona: 'quincy',
     themePosture: 'dual-adaptive',
     compartment: 'commercial',
     enclaveId: null,
@@ -1239,7 +1239,7 @@ function sanitizeObjection(rawObj, idx = 0) {
 function sanitizeLedger(cfg = {}) {
   const base = defaultLedger();
   const src = cfg && typeof cfg === 'object' ? cfg : {};
-  const persona = String(src.persona || base.persona).trim().toLowerCase() === 'quincy' ? 'quincy' : 'quinn';
+  const persona = String(src.persona || base.persona).trim().toLowerCase() === 'quinn' ? 'quinn' : 'quincy';
   const rawComp = String(src.compartment || 'commercial').trim().toLowerCase();
   const compartment = ALLOWED_COMPARTMENTS.includes(rawComp) ? rawComp : 'commercial';
   const icp = src.icpDefinition && typeof src.icpDefinition === 'object' ? src.icpDefinition : {};
@@ -1504,7 +1504,7 @@ function appendRainmakerInbox(root = process.cwd(), proposal = {}) {
   const record = {
     id: scrubSensitiveText(raw.id || `RM-DM-${Date.now().toString(36)}`).slice(0, 48),
     from: 'dealmaker',
-    persona: 'Quota Quinn',
+    persona: 'Quota Quincy',
     kind,
     summary,
     accountSlug: raw.accountSlug ? scrubSensitiveText(raw.accountSlug).slice(0, 64) : undefined,

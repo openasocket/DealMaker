@@ -2,7 +2,7 @@
 'use strict';
 
 const { migrateCodexConfig } = require('./codex-config');
-// DealMaker (Quota Quinn) — Hermetic 1-Command Cross-Platform 9-Harness Installer & Updater
+// DealMaker (Quota Quincy) — Hermetic 1-Command Cross-Platform 9-Harness Installer & Updater
 // Repository: https://github.com/openasocket/DealMaker
 // Zero external dependencies (Node.js >= 18 built-ins only).
 // Security invariants (RT-GATE-10):
@@ -2567,7 +2567,7 @@ function main() {
   if (opts.help) {
     process.stdout.write(
       [
-        'DealMaker 9-Harness Installer & Updater (Quota Quinn)',
+        'DealMaker 9-Harness Installer & Updater (Quota Quincy)',
         'Usage: node scripts/install-all.js [--dry-run] [--json] [--pull] [--no-pull] [--mirror-skills] [--harness <id[,id...]>] [--sloptimize[=auto|enabled|disabled]] [--no-sloptimize] [--graph-nav[=auto|enabled|disabled]] [--no-graph-nav] [--antigravity-mode=<skills|agents>] [--antigravity-skills] [--antigravity-agents]',
         '',
         'Options:',

@@ -1,6 +1,6 @@
 'use strict';
 const _act = require('./activation');
-// SessionStart: load DealMaker (Quota Quinn: Quinn <-> Quincy) ruleset for this session's
+// SessionStart: load DealMaker (Quota Quincy: Quincy <-> Quinn) ruleset for this session's
 // level and active persona, adapt cleanly for Solo vs. 13-Persona Crew Ensemble mode,
 // append compact .dealmaker.json store digest (<= 800 tokens / 2400 chars — never raw JSON dumps),
 // Deviation-Driven top-K unified $CREW_CONFIG_DIR 3-Tier Memory (<= 1,500-2,500 tokens / 6000 chars),

@@ -354,7 +354,8 @@ describe('DealMaker ReDoS, Runaway, Recursion & Cycle Guardrails (test/redos-run
     // Real violations still detected
     assert.equal(ledger.findSensitiveViolation('contact alice@example.com'), 'email');
     assert.equal(ledger.findSensitiveViolation('host db.prod.internal'), 'internal-hostname');
-    assert.equal(ledger.findSensitiveViolation('file /Users/alice/secret.txt'), 'local-path');
+    const sampleLocalPath = ['', 'Users', 'alice', 'secret.txt'].join('/');
+    assert.equal(ledger.findSensitiveViolation(`file ${sampleLocalPath}`), 'local-path');
     assert.equal(ledger.findSensitiveViolation('-----BEGIN RSA PRIVATE KEY-----'), 'private-key');
 
     // Surrogate-safe binary search truncation in appendRainmakerInbox (< 4096 bytes, no split surrogates)

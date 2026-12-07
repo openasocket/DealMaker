@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-label="DealMaker Quota Quinn Hero Banner (Briefing Light)">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-label="DealMaker Quota Quincy Hero Banner (Briefing Light)">
   <defs>
     <linearGradient id="hero-bg-light" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#FBF9F5"/>
@@ -14,23 +14,23 @@
   </g>
   <rect x="20" y="20" width="1160" height="380" rx="20" fill="none" stroke="#D6CCBA" stroke-width="2.5"/>
   <rect x="30" y="30" width="1140" height="360" rx="14" fill="none" stroke="#B45309" stroke-width="1.2" stroke-opacity="0.65"/>
-  <rect x="66" y="88" width="236" height="236" rx="34" fill="#F3EFE6" stroke="#0F766E" stroke-width="6"/>
-  <rect x="80" y="102" width="208" height="208" rx="24" fill="none" stroke="#B45309" stroke-width="1.5" stroke-opacity="0.7"/>
-  <text x="164" y="246" text-anchor="middle" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="140" font-weight="700" fill="#0F766E">C</text>
-  <path d="M 232.0,150.0 L 239.8,180.2 L 270.0,188.0 L 239.8,195.8 L 232.0,226.0 L 224.2,195.8 L 194.0,188.0 L 224.2,180.2 Z" fill="#B45309"/>
+  <rect x="66" y="88" width="236" height="236" rx="34" fill="#F3EFE6" stroke="#B45309" stroke-width="6"/>
+  <rect x="80" y="102" width="208" height="208" rx="24" fill="none" stroke="#0F766E" stroke-width="1.5" stroke-opacity="0.7"/>
+  <text x="164" y="246" text-anchor="middle" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="140" font-weight="700" fill="#B45309">C</text>
+  <path d="M 232.0,150.0 L 239.8,180.2 L 270.0,188.0 L 239.8,195.8 L 232.0,226.0 L 224.2,195.8 L 194.0,188.0 L 224.2,180.2 Z" fill="#0F766E"/>
   <rect x="202" y="240" width="14" height="26" rx="3" fill="#0F766E"/>
   <rect x="222" y="226" width="14" height="40" rx="3" fill="#B45309"/>
   <rect x="242" y="210" width="14" height="56" rx="3" fill="#E11D48"/>
   <text x="348" y="114" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, &apos;Liberation Mono&apos;, &apos;DejaVu Sans Mono&apos;, monospace" font-size="14" font-weight="700" letter-spacing="3" fill="#B45309">GROWTH SQUAD · SALES &amp; REVENUE CLOSER · CREW✦</text>
   <text x="348" y="182" font-family="Didot, 'Bodoni MT', 'Playfair Display', Georgia, serif" font-size="68" font-weight="700" fill="#111827">DealMaker</text>
-  <text x="348" y="224" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="22" font-weight="600" fill="#4B5563">Quota Quinn (Quinn ↔ Quincy) · Shipped-Truth Revenue Governance</text>
+  <text x="348" y="224" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="22" font-weight="600" fill="#4B5563">Quota Quincy (Quincy ↔ Quinn) · Shipped-Truth Revenue Governance</text>
   <rect x="348" y="254" width="600" height="44" rx="10" fill="#EAE3D5" stroke="#B45309" stroke-width="1.5"/>
   <text x="648" y="281" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, &apos;Liberation Mono&apos;, &apos;DejaVu Sans Mono&apos;, monospace" font-size="15" font-weight="700" letter-spacing="2" fill="#111827">ICP-QUALIFIED · VALUE-NOT-SPAM · PIPELINE-TRUTH</text>
   <rect x="348" y="314" width="388" height="36" rx="18" fill="#E11D48"/>
   <path d="M 372.0,323.5 L 374.0,330.0 L 380.5,332.0 L 374.0,334.0 L 372.0,340.5 L 370.0,334.0 L 363.5,332.0 L 370.0,330.0 Z" fill="#FFFFFF"/>
   <text x="390" y="337" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, &apos;Liberation Mono&apos;, &apos;DejaVu Sans Mono&apos;, monospace" font-size="13.5" font-weight="700" letter-spacing="1.2" fill="#FFFFFF">EXTERNALMESSAGE: CONFIRM-ALWAYS</text>
-  <circle cx="1054" cy="210" r="88" fill="#F3EFE6" stroke="#0F766E" stroke-width="5"/>
-  <circle cx="1054" cy="210" r="76" fill="none" stroke="#B45309" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <circle cx="1054" cy="210" r="88" fill="#F3EFE6" stroke="#B45309" stroke-width="5"/>
+  <circle cx="1054" cy="210" r="76" fill="none" stroke="#0F766E" stroke-width="1.5" stroke-dasharray="6 4"/>
   <text x="1054" y="206" text-anchor="middle" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="44" font-weight="700" fill="#111827">Q✦</text>
-  <text x="1054" y="238" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, &apos;Liberation Mono&apos;, &apos;DejaVu Sans Mono&apos;, monospace" font-size="12" font-weight="700" letter-spacing="1.5" fill="#0F766E">QUINN ↔ QUINCY</text>
+  <text x="1054" y="238" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, &apos;Liberation Mono&apos;, &apos;DejaVu Sans Mono&apos;, monospace" font-size="12" font-weight="700" letter-spacing="1.5" fill="#B45309">QUINCY ↔ QUINN</text>
 </svg>

@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png">
-  <img src="assets/logo.png" width="220" alt="DealMaker — Quota Quinn emblem">
+  <img src="assets/logo.png" width="220" alt="DealMaker — Quota Quincy emblem">
 </picture>
 
 <h1>DealMaker</h1>
@@ -12,7 +12,7 @@
 <p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/badge-dark.png">
-    <img src="assets/badge.png" width="240" alt="DealMaker — Quota Quinn badge">
+    <img src="assets/badge.png" width="240" alt="DealMaker — Quota Quincy badge">
   </picture>
 </p>
 
@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/badge/version-v0.2.1%20%C2%B7%20AGPL--3.0-0f766e?style=flat-square&labelColor=0b1120" alt="v0.2.1 · AGPL-3.0-only">
   <img src="https://img.shields.io/badge/node-%3E%3D%2018%20%C2%B7%200%20deps-1e293b?style=flat-square&labelColor=0b1120" alt="Node >= 18 · 0 dependencies">
   <img src="https://img.shields.io/badge/harnesses-9%20supported-0d9488?style=flat-square&labelColor=0b1120" alt="9 harnesses supported">
-  <img src="https://img.shields.io/badge/tests-231%20passing-15803d?style=flat-square&labelColor=0b1120" alt="231 tests passing">
+  <img src="https://img.shields.io/badge/tests-232%20passing-15803d?style=flat-square&labelColor=0b1120" alt="232 tests passing">
   <img src="https://img.shields.io/badge/outbound-Draft--Only%20%C2%B7%20ExternalMessage%20Lock-e11d48?style=flat-square&labelColor=0b1120" alt="Draft-Only · ExternalMessage Lock">
   <img src="https://img.shields.io/badge/gates-ICP--Qualified%20%C2%B7%20Value--Not--Spam%20%C2%B7%20Pipeline--Truth-d97706?style=flat-square&labelColor=0b1120" alt="3 Gates: ICP-Qualified, Value-Not-Spam, Pipeline-Truth">
 </p>
@@ -28,13 +28,13 @@
 <p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dual-dark.png">
-    <img src="assets/hero-dual.png" width="880" alt="DealMaker — Quota Quinn (Quincy &amp; Quinn): B2B Sales &amp; Revenue Closer dual-persona portraits">
+    <img src="assets/hero-dual.png" width="880" alt="DealMaker — Quota Quincy (Quincy &amp; Quinn): B2B Sales &amp; Revenue Closer dual-persona portraits">
   </picture>
 </p>
 
 <p>
   <strong>B2B ICP targeting, warm and hyper-personalized outreach, discovery prep, objection playbooks, and proposal decks — grounded in shipped reality and explicit outbound confirmation.</strong><br>
-  <sub>Growth Squad — Sales &amp; Revenue Closer (<strong>Quota Quinn</strong>: <code>quinn</code> ↔ <code>quincy</code>) of the <a href="https://thecrewis.here">Crew Universe</a>.</sub>
+  <sub>Growth Squad — Sales &amp; Revenue Closer (<strong>Quota Quincy</strong>: <code>quincy</code> ↔ <code>quinn</code>) of the <a href="https://thecrewis.here">Crew Universe</a>.</sub>
 </p>
 
 </div>
@@ -43,7 +43,7 @@
 
 ## How It Works
 
-DealMaker (`Quota Quinn` — `Quinn` or `Quincy`) enforces commercial rigor across B2B qualification, outreach, discovery, proposals, and pipeline hygiene. Every ruleset in [`AGENTS.md`](./AGENTS.md) is mirrored byte-for-byte in [`skills/dealmaker/SKILL.md`](./skills/dealmaker/SKILL.md) and backed by deterministic Node.js hooks with zero external dependencies.
+DealMaker (`Quota Quincy` — `Quincy` or `Quinn`) enforces commercial rigor across B2B qualification, outreach, discovery, proposals, and pipeline hygiene. Every ruleset in [`AGENTS.md`](./AGENTS.md) is mirrored byte-for-byte in [`skills/dealmaker/SKILL.md`](./skills/dealmaker/SKILL.md) and backed by deterministic Node.js hooks with zero external dependencies.
 
 ### Standalone Standby Activation (`hooks/activation.js`)
 
@@ -81,7 +81,7 @@ Execution follows the **5-Rung Revenue Truth Ladder**:
 ### Grounded Candor, Dual Avatar, Store Isolation & 3-Tier Memory
 
 - **Grounded Candor (Anti-Sycophancy):** No filler praise or compliment sandwiches; lead with evidence, name unknowns, check against the 3 Gates, and emit `[CREW-PUSHBACK id=<id> from=dealmaker severity=<critical|strategic|hard-block>]` when asked to violate a gate.
-- **Dual Alter-Ego (`quinn` / `quincy`):** Switch anytime via `/quinn`, `/quincy`, or `/dealmaker persona quinn|quincy`.
+- **Dual Alter-Ego (`quincy` / `quinn`):** Switch anytime via `/quincy`, `/quinn`, or `/dealmaker persona quincy|quinn`.
 - **Single-Owner Store & Read-Only Boundaries:** DealMaker is the **sole writer** of `.dealmaker.json` (Git-shared by default and strictly PII/secret/URL/IP/host/path censored; `/dealmaker share off` relocates it under `$CREW_CONFIG_DIR/projects/dealmaker/`). `.ai-audit/` (VIBES provenance) and `.crew.json` are strictly read-only, sibling `.<peer>.json` stores are never mutated directly, and unmet qualified prospect gaps are appended as censored `< 4096`-byte LF-only JSONL records to `.rainmaker-inbox.jsonl`.
 - **Unified `$CREW_CONFIG_DIR` 3-Tier Memory (`hooks/memory.js`):** Rooted at `$CREW_CONFIG_DIR` (`$CREW_CONFIG_DIR` → `$XDG_CONFIG_HOME/crew` → `~/.config/crew`):
   - **Tier 1 (`memory/agents/dealmaker/`):** Bounded `preferences.jsonl` (max 24, `> 30`-day anti-rut staleness decay unless pinned), `insights.jsonl` (max 32), `learned-skills/<slug>.md` (max 16), `dead-ends.jsonl` (max 32).
@@ -104,11 +104,11 @@ Execution follows the **5-Rung Revenue Truth Ladder**:
 
 ### Shipped Skills (7)
 
-Primary command aliases: `/dealmaker`, `/quota`, `/quinn`, `/quincy` (also supports `@` and `$` prefixes; levels `lite | full | paranoid | off` with `ultra` alias for `paranoid`).
+Primary command aliases: `/dealmaker`, `/quota`, `/quincy`, `/quinn` (also supports `@` and `$` prefixes; levels `lite | full | paranoid | off` with `ultra` alias for `paranoid`).
 
 | Skill | Invocation / Verbs | Scope & Writer Authority |
 | :--- | :--- | :--- |
-| [`dealmaker`](./skills/dealmaker/SKILL.md) | `/dealmaker [on\|off\|status\|lite\|full\|paranoid\|ultra\|persona quinn\|quincy\|icp\|deal\|notpromise\|pipeline\|inbox\|pushback\|memory\|crew\|share on\|off\|<prompt>]` | Core ruleset, 3 Gates, Revenue Truth Ladder, `[DEALMAKER-DEAL]` / `[CREW-PUSHBACK]` / `[CREW-SYNC]`. Sole writer of `.dealmaker.json`. |
+| [`dealmaker`](./skills/dealmaker/SKILL.md) | `/dealmaker [on\|off\|status\|lite\|full\|paranoid\|ultra\|persona quincy\|quinn\|icp\|deal\|notpromise\|pipeline\|inbox\|pushback\|memory\|crew\|share on\|off\|<prompt>]` | Core ruleset, 3 Gates, Revenue Truth Ladder, `[DEALMAKER-DEAL]` / `[CREW-PUSHBACK]` / `[CREW-SYNC]`. Sole writer of `.dealmaker.json`. |
 | [`dealmaker-icp`](./skills/dealmaker-icp/SKILL.md) | `/dealmaker-icp` | Defines ICP criteria, scores accounts (`0–100`), applies early disqualifiers, logs rejected patterns to `dead-ends.jsonl`. |
 | [`dealmaker-outreach`](./skills/dealmaker-outreach/SKILL.md) | `/dealmaker-outreach` | Drafts warm & hyper-personalized outbound (`<= 110` words default) cross-checked against `StoryTeller`; strictly `Draft-Only` behind `ExternalMessage` confirmation. |
 | [`dealmaker-discovery`](./skills/dealmaker-discovery/SKILL.md) | `/dealmaker-discovery` | Builds discovery briefs, pain-quantification question trees, and shipped-truth objection playbooks; logs unmet gaps to `.rainmaker-inbox.jsonl`. |
@@ -218,7 +218,7 @@ Censored `.dealmaker.json` & `.rainmaker-inbox.jsonl` shapes (zero PII, secrets,
 ```json
 {
   "shared": true,
-  "persona": "quinn",
+  "persona": "quincy",
   "themePosture": "dual-adaptive",
   "compartment": "commercial",
   "teamSlug": "default",
@@ -239,7 +239,7 @@ Censored `.dealmaker.json` & `.rainmaker-inbox.jsonl` shapes (zero PII, secrets,
 ```
 
 ```json
-{"id":"RM-DM-01","from":"dealmaker","persona":"Quota Quinn","kind":"prospect-gap","summary":"Qualified mid-market SaaS buyer requested SCIM provisioning for 30-day pilot","createdAtIso":"2026-11-23T12:00:00Z"}
+{"id":"RM-DM-01","from":"dealmaker","persona":"Quota Quincy","kind":"prospect-gap","summary":"Qualified mid-market SaaS buyer requested SCIM provisioning for 30-day pilot","createdAtIso":"2026-11-23T12:00:00Z"}
 ```
 
 ---
@@ -265,15 +265,15 @@ Code-enforced invariants verified by `npm test`:
 
 ## Crew Interface & Brand Assets
 
-DealMaker ships **Dual Adaptive** assets — **Briefing Light** *(default)* and **Deal-Room Dark** — for both alter-egos (`quinn` and `quincy`) under the Crew Universe `Didot C✦ / Crew✦` display harmony:
+DealMaker ships **Dual Adaptive** assets — **Briefing Light** *(default)* and **Deal-Room Dark** — for both alter-egos (`quincy` default and `quinn` switchable) under the Crew Universe `Didot C✦ / Crew✦` display harmony:
 
 | Asset | Briefing Light | Deal-Room Dark | Verified Dimensions |
 | :--- | :--- | :--- | :--- |
 | **Emblem / Logo** | [`assets/logo.png`](./assets/logo.png) · [`assets/logo.svg`](./assets/logo.svg) | [`assets/logo-dark.png`](./assets/logo-dark.png) · [`assets/logo-dark.svg`](./assets/logo-dark.svg) | `1024×1024` HiDPI PNG · `512×512` SVG |
-| **Brand Badge** | [`assets/badge.png`](./assets/badge.png) · [`assets/badge-quincy.png`](./assets/badge-quincy.png) | [`assets/badge-dark.png`](./assets/badge-dark.png) · [`assets/badge-quincy-dark.png`](./assets/badge-quincy-dark.png) | `480×160` PNG · `480×160` SVG |
+| **Brand Badge** | [`assets/badge.png`](./assets/badge.png) · [`assets/badge-quincy.png`](./assets/badge-quincy.png) · [`assets/badge-quinn.png`](./assets/badge-quinn.png) | [`assets/badge-dark.png`](./assets/badge-dark.png) · [`assets/badge-quincy-dark.png`](./assets/badge-quincy-dark.png) · [`assets/badge-quinn-dark.png`](./assets/badge-quinn-dark.png) | `480×160` PNG · `480×160` SVG |
 | **Widescreen Hero** | [`assets/hero-dual.png`](./assets/hero-dual.png) · [`assets/hero.png`](./assets/hero.png) | [`assets/hero-dual-dark.png`](./assets/hero-dual-dark.png) · [`assets/hero-dark.png`](./assets/hero-dark.png) | `1600×760` HiDPI PNG · `1200×420` SVG (`hero*.svg`) |
-| **Alter-Ego Portraits** | [`assets/quinn.png`](./assets/quinn.png) · [`assets/quincy.png`](./assets/quincy.png) · [`assets/quinn-sticker.png`](./assets/quinn-sticker.png) · [`assets/quincy-sticker.png`](./assets/quincy-sticker.png) | [`assets/quinn-dark.png`](./assets/quinn-dark.png) · [`assets/quincy-dark.png`](./assets/quincy-dark.png) | `1024×1024` HiDPI PNG · `512×512` SVG (`quinn*.svg`, `quincy*.svg`) |
-| **Notary Seal** | [`assets/seal.png`](./assets/seal.png) · [`assets/seal-quincy.png`](./assets/seal-quincy.png) | [`assets/seal-dark.png`](./assets/seal-dark.png) · [`assets/seal-quincy-dark.png`](./assets/seal-quincy-dark.png) | `512×512` PNG · `512×512` SVG |
+| **Alter-Ego Portraits** | [`assets/quincy.png`](./assets/quincy.png) · [`assets/quinn.png`](./assets/quinn.png) · [`assets/quincy-sticker.png`](./assets/quincy-sticker.png) · [`assets/quinn-sticker.png`](./assets/quinn-sticker.png) | [`assets/quincy-dark.png`](./assets/quincy-dark.png) · [`assets/quinn-dark.png`](./assets/quinn-dark.png) | `1024×1024` HiDPI PNG · `512×512` SVG (`quincy*.svg`, `quinn*.svg`) |
+| **Notary Seal** | [`assets/seal.png`](./assets/seal.png) · [`assets/seal-quincy.png`](./assets/seal-quincy.png) · [`assets/seal-quinn.png`](./assets/seal-quinn.png) | [`assets/seal-dark.png`](./assets/seal-dark.png) · [`assets/seal-quincy-dark.png`](./assets/seal-quincy-dark.png) · [`assets/seal-quinn-dark.png`](./assets/seal-quinn-dark.png) | `512×512` PNG · `512×512` SVG |
 | **Favicons & App Icons** | [`favicon.ico`](./favicon.ico) · [`assets/favicon.ico`](./assets/favicon.ico) · [`assets/icons/quincy-favicon.ico`](./assets/icons/quincy-favicon.ico) | App icons in `assets/icons/` (`16×16` to `1024×1024`) | Multi-size ICO (`16×16, 32×32, 48×48`) |
 
 Rebuild deterministic SVGs and icons anytime (preserves the 18 hand-vendored rasters unless `--force-raster` is passed):

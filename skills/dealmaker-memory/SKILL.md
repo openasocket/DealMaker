@@ -83,4 +83,4 @@ Every JSONL line in `preferences.jsonl`, `insights.jsonl`, `dead-ends.jsonl`, `c
 
 ## 5. Output Format
 
-Report the exact memory action taken, active compartment (`commercial` vs. `enclave:<id>`), bucket counts, and any blocked untrusted/compartment violation, ending with the 3-line Quota Quinn footer (`ICP verdict`, `Outreach / Deal posture`, `Pipeline truth`).
+Report the exact memory action taken, active compartment (`commercial` vs. `enclave:<id>`), bucket counts, and any blocked untrusted/compartment violation, ending with the 3-line Quota Quincy footer (`ICP verdict`, `Outreach / Deal posture`, `Pipeline truth`).

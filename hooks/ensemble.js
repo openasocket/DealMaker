@@ -1,5 +1,5 @@
 'use strict';
-// Dynamic Self-Describing Crew Universe Ensemble Coexistence Helper (§4.5) for DealMaker (Quota Quinn).
+// Dynamic Self-Describing Crew Universe Ensemble Coexistence Helper (§4.5) for DealMaker (Quota Quincy).
 // Discovers peers dynamically from $CREW_CONFIG_DIR/registry/personas/*.json merged with the
 // built-in 13-persona universal fallback map (headhoncho:10 .. dealmaker:130), enforces all
 // §4.5 anti-hijack security invariants on load, sorts deterministically by (pipelinePriority ASC, id ASC),

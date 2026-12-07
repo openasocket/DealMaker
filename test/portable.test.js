@@ -91,18 +91,22 @@ const REQUIRED_SVGS = [
   'assets/logo-dark.svg',
   'assets/hero.svg',
   'assets/hero-dark.svg',
-  'assets/quinn.svg',
-  'assets/quinn-dark.svg',
   'assets/quincy.svg',
   'assets/quincy-dark.svg',
+  'assets/quinn.svg',
+  'assets/quinn-dark.svg',
   'assets/badge.svg',
   'assets/badge-dark.svg',
   'assets/badge-quincy.svg',
   'assets/badge-quincy-dark.svg',
+  'assets/badge-quinn.svg',
+  'assets/badge-quinn-dark.svg',
   'assets/seal.svg',
   'assets/seal-dark.svg',
   'assets/seal-quincy.svg',
   'assets/seal-quincy-dark.svg',
+  'assets/seal-quinn.svg',
+  'assets/seal-quinn-dark.svg',
 ];
 
 const REQUIRED_PNGS = [
@@ -110,18 +114,22 @@ const REQUIRED_PNGS = [
   'assets/logo-dark.png',
   'assets/hero.png',
   'assets/hero-dark.png',
-  'assets/quinn.png',
-  'assets/quinn-dark.png',
   'assets/quincy.png',
   'assets/quincy-dark.png',
+  'assets/quinn.png',
+  'assets/quinn-dark.png',
   'assets/badge.png',
   'assets/badge-dark.png',
   'assets/badge-quincy.png',
   'assets/badge-quincy-dark.png',
+  'assets/badge-quinn.png',
+  'assets/badge-quinn-dark.png',
   'assets/seal.png',
   'assets/seal-dark.png',
   'assets/seal-quincy.png',
   'assets/seal-quincy-dark.png',
+  'assets/seal-quinn.png',
+  'assets/seal-quinn-dark.png',
   'assets/icons/favicon-16x16.png',
   'assets/icons/favicon-32x32.png',
   'assets/icons/favicon-48x48.png',
@@ -129,8 +137,8 @@ const REQUIRED_PNGS = [
   'assets/icons/icon-192.png',
   'assets/icons/icon-512.png',
   'assets/icons/icon-1024.png',
-  'assets/icons/quinn-icon-512.png',
   'assets/icons/quincy-icon-512.png',
+  'assets/icons/quinn-icon-512.png',
 ];
 
 const REQUIRED_ICOS = [
@@ -189,7 +197,7 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
     assert.match(sparks, /ExternalMessage/);
   });
 
-  it('vendors valid Dual Adaptive PNG, SVG, and ICO visual brand assets for quinn and quincy', () => {
+  it('vendors valid Dual Adaptive PNG, SVG, and ICO visual brand assets with Quincy default and Quinn alter-ego', () => {
     for (const rel of REQUIRED_SVGS) {
       const full = path.join(REPO_ROOT, rel);
       assert.ok(fs.existsSync(full), `Missing SVG asset: ${rel}`);
@@ -218,6 +226,42 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
       fs.readFileSync(path.join(REPO_ROOT, 'assets/favicon.ico')),
       'Root favicon.ico must match assets/favicon.ico byte-for-byte'
     );
+    assert.deepEqual(
+      fs.readFileSync(path.join(REPO_ROOT, 'assets/logo.png')),
+      fs.readFileSync(path.join(REPO_ROOT, 'assets/quincy.png')),
+      'Default assets/logo.png must match assets/quincy.png byte-for-byte'
+    );
+    assert.deepEqual(
+      fs.readFileSync(path.join(REPO_ROOT, 'assets/logo-dark.png')),
+      fs.readFileSync(path.join(REPO_ROOT, 'assets/quincy-dark.png')),
+      'Default assets/logo-dark.png must match assets/quincy-dark.png byte-for-byte'
+    );
+    assert.deepEqual(
+      fs.readFileSync(path.join(REPO_ROOT, 'assets/badge.png')),
+      fs.readFileSync(path.join(REPO_ROOT, 'assets/badge-quincy.png')),
+      'Default assets/badge.png must match assets/badge-quincy.png byte-for-byte'
+    );
+    assert.deepEqual(
+      fs.readFileSync(path.join(REPO_ROOT, 'assets/badge-dark.png')),
+      fs.readFileSync(path.join(REPO_ROOT, 'assets/badge-quincy-dark.png')),
+      'Default assets/badge-dark.png must match assets/badge-quincy-dark.png byte-for-byte'
+    );
+    assert.deepEqual(
+      fs.readFileSync(path.join(REPO_ROOT, 'assets/seal.png')),
+      fs.readFileSync(path.join(REPO_ROOT, 'assets/seal-quincy.png')),
+      'Default assets/seal.png must match assets/seal-quincy.png byte-for-byte'
+    );
+    assert.deepEqual(
+      fs.readFileSync(path.join(REPO_ROOT, 'assets/seal-dark.png')),
+      fs.readFileSync(path.join(REPO_ROOT, 'assets/seal-quincy-dark.png')),
+      'Default assets/seal-dark.png must match assets/seal-quincy-dark.png byte-for-byte'
+    );
+    assert.ok(readRepoFile('assets/logo.svg').includes('QUOTA QUINCY'));
+    assert.ok(readRepoFile('assets/hero.svg').includes('Quota Quincy'));
+    assert.ok(readRepoFile('assets/badge.svg').includes('QUOTA QUINCY'));
+    assert.ok(readRepoFile('assets/seal.svg').includes('QUOTA QUINCY'));
+    assert.ok(readRepoFile('assets/badge-quinn.svg').includes('QUOTA QUINN'));
+    assert.ok(readRepoFile('assets/seal-quinn.svg').includes('QUOTA QUINN'));
   });
 
   it('obeys the split-hook harness contract strictly', () => {

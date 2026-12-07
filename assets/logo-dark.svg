@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="DealMaker Quota Quinn Logo (Deal-Room Dark)">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="DealMaker Quota Quincy Logo (Deal-Room Dark)">
   <defs>
     <linearGradient id="bg-dark" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#0B1120"/>
@@ -6,15 +6,15 @@
     </linearGradient>
   </defs>
   <rect width="512" height="512" rx="72" fill="url(#bg-dark)"/>
-  <rect x="26" y="26" width="460" height="460" rx="58" fill="#111A2E" stroke="#14B8A6" stroke-width="10"/>
-  <rect x="44" y="44" width="424" height="424" rx="44" fill="none" stroke="#F59E0B" stroke-width="2.5" stroke-opacity="0.75"/>
-  <text x="218" y="302" text-anchor="middle" font-family="Didot, 'Bodoni MT', 'Playfair Display', Georgia, serif" font-size="238" font-weight="700" fill="#14B8A6">C</text>
-  <path d="M 324.0,148.0 L 336.7,199.3 L 388.0,212.0 L 336.7,224.7 L 324.0,276.0 L 311.3,224.7 L 260.0,212.0 L 311.3,199.3 Z" fill="#F59E0B"/>
+  <rect x="26" y="26" width="460" height="460" rx="58" fill="#111A2E" stroke="#F59E0B" stroke-width="10"/>
+  <rect x="44" y="44" width="424" height="424" rx="44" fill="none" stroke="#14B8A6" stroke-width="2.5" stroke-opacity="0.75"/>
+  <text x="218" y="302" text-anchor="middle" font-family="Didot, 'Bodoni MT', 'Playfair Display', Georgia, serif" font-size="238" font-weight="700" fill="#F59E0B">C</text>
+  <path d="M 324.0,148.0 L 336.7,199.3 L 388.0,212.0 L 336.7,224.7 L 324.0,276.0 L 311.3,224.7 L 260.0,212.0 L 311.3,199.3 Z" fill="#14B8A6"/>
   <rect x="276" y="286" width="22" height="42" rx="6" fill="#14B8A6"/>
   <rect x="308" y="264" width="22" height="64" rx="6" fill="#F59E0B"/>
   <rect x="340" y="240" width="22" height="88" rx="6" fill="#FB7185"/>
   <circle cx="412" cy="100" r="24" fill="#FB7185"/>
   <path d="M 412.0,86.0 L 415.2,96.8 L 426.0,100.0 L 415.2,103.2 L 412.0,114.0 L 408.8,103.2 L 398.0,100.0 L 408.8,96.8 Z" fill="#FFFFFF"/>
   <text x="256" y="388" text-anchor="middle" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="38" font-weight="700" letter-spacing="4" fill="#F8FAFC">DEALMAKER</text>
-  <text x="256" y="424" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, &apos;Liberation Mono&apos;, &apos;DejaVu Sans Mono&apos;, monospace" font-size="15" font-weight="600" letter-spacing="2.5" fill="#94A3B8">QUOTA QUINN · CREW✦</text>
+  <text x="256" y="424" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, &apos;Liberation Mono&apos;, &apos;DejaVu Sans Mono&apos;, monospace" font-size="15" font-weight="600" letter-spacing="2.5" fill="#94A3B8">QUOTA QUINCY · CREW✦</text>
 </svg>

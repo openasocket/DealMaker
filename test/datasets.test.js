@@ -376,7 +376,7 @@ function seedAllThreeMirrors(datasetsRoot) {
 function seedVerifiedWorkspace(cwd, { certifiedSoc2 = false } = {}) {
   writeJson(cwd, '.dealmaker.json', {
     shared: true,
-    persona: 'quinn',
+    persona: 'quincy',
     compartment: 'commercial',
     externalSendPolicy: 'confirm-always',
     icpDefinition: {

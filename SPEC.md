@@ -1,13 +1,13 @@
-# DealMaker (`Quota Quinn` — Quinn ↔ Quincy) — Engineering Specification (`SPEC.md`)
+# DealMaker (`Quota Quincy` — Quincy ↔ Quinn) — Engineering Specification (`SPEC.md`)
 
 ## 1. Goal & Scope
 
-Build **`DealMaker`** (`openasocket/DealMaker`), a 100% standalone, zero-dependency, 9-harness AI agent plugin repository (`claude`, `codex`, `grok`, `antigravity`, `gemini`, `copilot`, `pi`, `opencode`, `cursor`) starring **`Quota Quinn`** (**Quinn** ↔ **Quincy**), the **Growth Squad — Sales & Revenue Closer** of the **13-Persona Crew Universe**.
+Build **`DealMaker`** (`openasocket/DealMaker`), a 100% standalone, zero-dependency, 9-harness AI agent plugin repository (`claude`, `codex`, `grok`, `antigravity`, `gemini`, `copilot`, `pi`, `opencode`, `cursor`) starring **`Quota Quincy`** (**Quincy** ↔ **Quinn**), the **Growth Squad — Sales & Revenue Closer** of the **13-Persona Crew Universe**.
 
 - **Shared Description Pitch:**
   `B2B ICP targeting, warm and hyper-personalized outreach, discovery prep, objection playbooks, and proposal decks — grounded in shipped reality and explicit outbound confirmation.`
 - **3 Non-Negotiable Gates:** `ICP-Qualified` · `Value-Not-Spam` · `Pipeline-Truth`
-- **Visual Theme Posture:** **Dual Adaptive** — **Briefing Light** *(default)* / **Deal-Room Dark**, harmonized under the `Didot C✦ / Crew✦` display mark, with vendored geometric artwork for both alter-egos (`quinn` & `quincy`).
+- **Visual Theme Posture:** **Dual Adaptive** — **Briefing Light** *(default)* / **Deal-Room Dark**, harmonized under the `Didot C✦ / Crew✦` display mark, with vendored geometric artwork for both alter-egos (`quincy` default & `quinn` switchable).
 - **Hard Outbound Boundary:** Every external sales touchpoint defaults to `Draft-Only` and requires explicit human `ExternalMessage` confirmation before transmission (`alwaysConfirmActions: ["ExternalMessage"]`), including under unattended **Crew Spark (`✦`)** runs.
 
 ---
@@ -58,7 +58,7 @@ DealMaker/
 ├── lib/
 │   └── fs-safe.js                       # Zero-dependency fail-closed FS primitives (O_NOFOLLOW, bounded reads, O_EXCL atomic writes)
 ├── agents/
-│   ├── dealmaker.md                     # Native @dealmaker (Quota Quinn: Quinn <-> Quincy) subagent definition
+│   ├── dealmaker.md                     # Native @dealmaker (Quota Quincy: Quincy <-> Quinn) subagent definition
 │   └── dealmaker-reviewer.md            # Read-only Deal & Outreach Auditor subagent (zero file mutations)
 ├── skills/                              # NOTE: skills/plugin.json is forbidden and MUST NOT exist
 │   ├── dealmaker/{SKILL.md,agents/openai.yaml}            # Core ruleset (body == AGENTS.md byte-for-byte, <= 110 lines)
@@ -75,11 +75,11 @@ DealMaker/
 │   ├── cursor-adapter.js                # Cursor <-> native hook protocol bridge (shell: false, exit 2 fail-closed on deny)
 │   ├── ensemble.js                      # §4.5 dynamic persona registry, 13-persona CREW_PIPELINE_ORDER & Layer-2 detectHarness()
 │   ├── tooling.js                       # Tri-state (auto|enabled|disabled) SlopTimize (st) & RustyGraphify policy/probe helper
-│   ├── lib.js                           # Levels, personas (quinn|quincy), $CREW_CONFIG_DIR resolver, atomic state & hook I/O
+│   ├── lib.js                           # Levels, personas (quincy|quinn), $CREW_CONFIG_DIR resolver, atomic state & hook I/O
 │   ├── memory.js                        # Unified $CREW_CONFIG_DIR 3-Tier Memory, Compartment Wall, GRPO & Anti-Poisoning Gate
 │   ├── ledger.js                        # Single-owner .dealmaker.json, RT-GATE-01 censorship, handoff validators, inbox & envelopes
 │   ├── guard.js                         # PreToolUse guard: VIBES/.crew.json/symlink locks, sibling stores, PII/secrets & ExternalMessage
-│   ├── prompt.js                        # UserPromptSubmit command parser (/dealmaker, /quota, /quinn, /quincy, /crew, memory, pushback)
+│   ├── prompt.js                        # UserPromptSubmit command parser (/dealmaker, /quota, /quincy, /quinn, /crew, memory, pushback)
 │   ├── session-start.js                 # SessionStart hook (standby-gated; injects rules, tooling posture, digest & top-K memory)
 │   └── subagent-start.js                # SubagentStart hook injecting compact gates, ExternalMessage lock, tooling & memory slice
 ├── scripts/
@@ -91,17 +91,19 @@ DealMaker/
 ├── assets/
 │   ├── logo.svg, logo.png, logo-dark.svg, logo-dark.png
 │   ├── hero.svg, hero.png, hero-dark.svg, hero-dark.png, hero-dual.png, hero-dual-dark.png
-│   ├── quinn.svg, quinn.png, quinn-dark.svg, quinn-dark.png, quinn-sticker.png
 │   ├── quincy.svg, quincy.png, quincy-dark.svg, quincy-dark.png, quincy-sticker.png
+│   ├── quinn.svg, quinn.png, quinn-dark.svg, quinn-dark.png, quinn-sticker.png
 │   ├── badge.svg, badge.png, badge-dark.svg, badge-dark.png
 │   ├── badge-quincy.svg, badge-quincy.png, badge-quincy-dark.svg, badge-quincy-dark.png
+│   ├── badge-quinn.svg, badge-quinn.png, badge-quinn-dark.svg, badge-quinn-dark.png
 │   ├── seal.svg, seal.png, seal-dark.svg, seal-dark.png
 │   ├── seal-quincy.svg, seal-quincy.png, seal-quincy-dark.svg, seal-quincy-dark.png
+│   ├── seal-quinn.svg, seal-quinn.png, seal-quinn-dark.svg, seal-quinn-dark.png
 │   ├── favicon.ico
 │   └── icons/
 │       ├── favicon-16x16.png, favicon-32x32.png, favicon-48x48.png
 │       ├── apple-touch-icon.png, icon-192.png, icon-512.png, icon-1024.png
-│       └── icon-quinn-512.png, icon-quincy-512.png, quinn-icon-512.png, quincy-icon-512.png, quincy-favicon.ico
+│       └── icon-quincy-512.png, icon-quinn-512.png, quincy-icon-512.png, quinn-icon-512.png, quincy-favicon.ico
 └── test/
     ├── activation.test.js               # Standalone silent standby, one-shot, /crew on|off|status & disable-model-invocation tests
     ├── antigravity-mode.test.js         # Antigravity 1x skills vs 4x custom-agents toggle & GEMINI.md rule tests
@@ -169,9 +171,9 @@ const CREW_PIPELINE_ORDER = [
 
 ### Single-Owner `.dealmaker.json` & Expanded `hooks/guard.js` Coverage
 
-- **Sole Ownership (Unconditional Sibling Store Lock):** `DealMaker` (`Quota Quinn`) is the sole writer of `.dealmaker.json`. Worker subagents (`DEALMAKER_ROLE=worker`) are blocked from mutating `.dealmaker.json` via file tools or shell commands. Whenever active (`full`/`paranoid`), `hooks/guard.js` **unconditionally** hard-blocks file-tool and shell mutations targeting all 12 static sibling Crew stores PLUS every dynamically registered peer store discovered from `$CREW_CONFIG_DIR/registry/personas/*.json`.
+- **Sole Ownership (Unconditional Sibling Store Lock):** `DealMaker` (`Quota Quincy`) is the sole writer of `.dealmaker.json`. Worker subagents (`DEALMAKER_ROLE=worker`) are blocked from mutating `.dealmaker.json` via file tools or shell commands. Whenever active (`full`/`paranoid`), `hooks/guard.js` **unconditionally** hard-blocks file-tool and shell mutations targeting all 12 static sibling Crew stores PLUS every dynamically registered peer store discovered from `$CREW_CONFIG_DIR/registry/personas/*.json`.
 - **Sharing Toggle:** Committed to Git by default (`shared: true`). Running `/dealmaker share off` moves state locally to `$CREW_CONFIG_DIR/projects/dealmaker/<repo>-<hash>.json` and updates `.git/info/exclude`.
-- **Strict Schema & Censorship:** `.dealmaker.json` holds `shared`, `persona` (`quinn` | `quincy`), `themePosture` (`dual-adaptive`), `compartment` (`commercial` | `cmmc` | `finsec` | `hipaa`), `enclaveId`, `teamSlug`, `externalSendPolicy` (`confirm-always`), `icpDefinition` (`targetSegments`, `buyerRoles`, `requiredPainTriggers`, `disqualifiers`), `shippedCapabilities`, `roadmapDoNotPromise`, `deals[]` (using `id`, anonymized `accountSlug`, `segment`, `stage`, `icpScore`, `painTrigger`, `verifiedExitCriteria`, `nextAction`, `externalMessageStatus`, `storytellerAligned`, `redlinePreflightStatus`, `estimatedAcvUsd`, `discountPct`, `winProbabilityPct`, `riskFlags`), and `objectionPlaybook[]`. All persisted records are scrubbed of secrets, CRM/API tokens, raw prospect emails, phone numbers, URLs, IPv4 addresses, internal hostnames, and local filesystem paths.
+- **Strict Schema & Censorship:** `.dealmaker.json` holds `shared`, `persona` (`quincy` | `quinn`), `themePosture` (`dual-adaptive`), `compartment` (`commercial` | `cmmc` | `finsec` | `hipaa`), `enclaveId`, `teamSlug`, `externalSendPolicy` (`confirm-always`), `icpDefinition` (`targetSegments`, `buyerRoles`, `requiredPainTriggers`, `disqualifiers`), `shippedCapabilities`, `roadmapDoNotPromise`, `deals[]` (using `id`, anonymized `accountSlug`, `segment`, `stage`, `icpScore`, `painTrigger`, `verifiedExitCriteria`, `nextAction`, `externalMessageStatus`, `storytellerAligned`, `redlinePreflightStatus`, `estimatedAcvUsd`, `discountPct`, `winProbabilityPct`, `riskFlags`), and `objectionPlaybook[]`. All persisted records are scrubbed of secrets, CRM/API tokens, raw prospect emails, phone numbers, URLs, IPv4 addresses, internal hostnames, and local filesystem paths.
 - **Cross-Harness Tool & Symlink Coverage (`hooks/guard.js`):**
   - Inspects all file/patch tools (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `write_file`, `edit_file`, `create_file`, `search_replace`, `apply_patch`, `patch_file`, plus Cursor `StrReplace` via `hooks/cursor-adapter.js`) and shell tools (`Bash`, `shell`, `run_command`, `run_terminal_command`, `terminal`, `exec_command`, `shell_command`).
   - **Strictly Read-Only `.ai-audit/` (VIBES) & `.crew.json`:** Blocks all file/patch/shell mutations against `.ai-audit/` immutable provenance paths (`manifest.json`, `annotations.jsonl`, `audit.db*`, `.session_state.json`, `blobs/`, `attestations/`, `incidents/`, `evidence/`, `wal/`, failing closed on unknown paths) while permitting VIBES's 3 operator-editable subpaths (`config.json`, `iocs.d/**`, `extensions/**`), and blocks all writes to `.crew.json` executive policy (`alwaysConfirmActions`, `escalationThreshold`, enclave locks). Resolves symlinks (`fs.realpathSync`) on existing paths/nearest existing ancestors AND inspects `ln` / `ln -s` source arguments so symlinks pointing into protected targets are blocked.
@@ -214,12 +216,12 @@ $CREW_CONFIG_DIR/
 ## 6. Canonical Wire Envelopes & Lock-Free Intake Queue
 
 1. **`[DEALMAKER-DEAL]`** — Deal & outreach status block:
-   `[DEALMAKER-DEAL id=<id> stage=<stage> icp_score=<0-100> external_send=<draft-only|pending-confirm|confirmed|sent>]` (`sent` permitted only after explicit confirmation with `DEALMAKER_EXTERNAL_CONFIRMED=1`) with account/segment, trigger & value angle, shipped-truth check, next step & buyer-verified exit criteria, and the 3-line Quota Quinn footer (`ICP verdict`, `Outreach / Deal posture`, `Pipeline truth`).
+   `[DEALMAKER-DEAL id=<id> stage=<stage> icp_score=<0-100> external_send=<draft-only|pending-confirm|confirmed|sent>]` (`sent` permitted only after explicit confirmation with `DEALMAKER_EXTERNAL_CONFIRMED=1`) with account/segment, trigger & value angle, shipped-truth check, next step & buyer-verified exit criteria, and the 3-line Quota Quincy footer (`ICP verdict`, `Outreach / Deal posture`, `Pipeline truth`).
 2. **`[CREW-PUSHBACK]`** — Executive pushback card:
    `[CREW-PUSHBACK id=<id> from=dealmaker severity=<critical|strategic|hard-block>]` surfacing `Executive Ask Challenged`, `Why the Crew Is Pushing Back`, `Crew's Recommended Call`, `Impact Delta`, and numbered `Options` whenever pressured to spam unqualified cold lists, over-promise unshipped roadmap features or unverified certifications (`INV-DC-10` Hard Copy Lock), breach `MeasureUp`/`RedLine` floors, or bypass `ExternalMessage` confirmation.
 3. **`[CREW-SYNC]`** — Cross-team handoff envelope:
    `[CREW-SYNC id=<id> from=dealmaker to=<peers> kind=<handoff|signal|alignment> vv=<score>]` coordinating `StoryTeller`, `RedLine`, `MeasureUp`, and `UserChamp` (`closed_won` shipped-truth onboarding handoffs).
-4. **Lock-Free `.rainmaker-inbox.jsonl` Queue:** Unbuilt buyer feature gaps, deal blockers, and packaging signals are appended as censored, single-line LF-only JSON records (`< 4096` bytes, `from: "dealmaker"`, `persona: "Quota Quinn"`, `kind: "prospect-gap" | "deal-blocker" | "packaging-signal"`) to `.rainmaker-inbox.jsonl` for `RainMaker` triage — never sold as already shipped and never mutating `.rainmaker.json`.
+4. **Lock-Free `.rainmaker-inbox.jsonl` Queue:** Unbuilt buyer feature gaps, deal blockers, and packaging signals are appended as censored, single-line LF-only JSON records (`< 4096` bytes, `from: "dealmaker"`, `persona: "Quota Quincy"`, `kind: "prospect-gap" | "deal-blocker" | "packaging-signal"`) to `.rainmaker-inbox.jsonl` for `RainMaker` triage — never sold as already shipped and never mutating `.rainmaker.json`.
 
 ---
 
@@ -263,6 +265,6 @@ $CREW_CONFIG_DIR/
 3. Zero local filesystem paths, zero secrets/PII, and zero deprecated cue-branded strings in any tracked file.
 4. `AGENTS.md` and `skills/dealmaker/SKILL.md` body (after YAML frontmatter) are byte-for-byte identical and `<= 110` lines, and empty-workspace `SessionStart` output stays `<= 1,100` estimated tokens (`<= 4,400` bytes).
 5. All 9 harness manifests share the exact description pitch verbatim and obey the split-hook contract (`hooks/hooks.json` and `skills/plugin.json` absent; `./hooks/claude-hooks.json` referenced only by `.claude-plugin/plugin.json`; `./hooks/cursor-hooks.json` referenced by `.cursor-plugin/plugin.json`; no `hooks` key in `.codex-plugin/plugin.json`, `plugin.json`, or `.github/plugin/plugin.json`).
-6. All vendored Dual Adaptive `assets/` (`quinn` & `quincy` light/dark variants + `favicon.ico`) validate with real PNG (`89 50 4E 47`), SVG (`<svg`…`</svg>`), and ICO (`00 00 01 00`) signatures.
+6. All vendored Dual Adaptive `assets/` (`quincy` default & `quinn` switchable light/dark variants + `favicon.ico`) validate with real PNG (`89 50 4E 47`), SVG (`<svg`…`</svg>`), and ICO (`00 00 01 00`) signatures.
 7. `node scripts/install-all.js --dry-run --json` exits 0 and emits valid JSON covering all 9 harnesses (`claude`, `codex`, `grok`, `antigravity`, `gemini`, `copilot`, `pi`, `opencode`, `cursor`) with `shell: false` execution safety.
 8. **Git Commit & Release Provenance:** Every commit includes a clear subject line, a bulleted body (changes + verification), and a single-line `Crew:` trailer (`Crew: DealMaker <https://thecrewis.here/dealmaker>` or `plan.gitTrailer`, skipped only when `CREW_GIT_TRAILERS=0` or `"gitTrailers": false`). Every tag/GitHub Release uses explicit written Markdown via `gh release create --notes` / `--notes-file` (`## What's Changed`, highlights, commits, verification, `**Full Changelog**`), never bare `--generate-notes`.

@@ -84,7 +84,7 @@ Whenever an account or segment fails qualification with a reusable pattern, log 
 
 ## 6. Output Format
 
-Always emit a canonical `[DEALMAKER-DEAL]` block (or `[CREW-PUSHBACK]` if blocked) and end with the 3-line Quota Quinn footer:
+Always emit a canonical `[DEALMAKER-DEAL]` block (or `[CREW-PUSHBACK]` if blocked) and end with the 3-line Quota Quincy footer:
 
 ```text
 [DEALMAKER-DEAL id=<DEAL-ID> stage=qualification icp_score=<0-100> external_send=draft-only]

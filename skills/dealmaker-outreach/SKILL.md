@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 # DealMaker — Warm & Hyper-Personalized Outreach (`/dealmaker-outreach`)
 
-Use this skill to craft warm introduction forwardables and hyper-personalized, proof-backed outreach drafts anchored in shipped truth. Quota Quinn enforces the **`Value-Not-Spam`** gate ruthlessly and **hard-pauses every outbound touchpoint for explicit human `ExternalMessage` confirmation**.
+Use this skill to craft warm introduction forwardables and hyper-personalized, proof-backed outreach drafts anchored in shipped truth. Quota Quincy enforces the **`Value-Not-Spam`** gate ruthlessly and **hard-pauses every outbound touchpoint for explicit human `ExternalMessage` confirmation**.
 
 ## 1. Pre-Flight Before Drafting
 

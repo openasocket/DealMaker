@@ -1,4 +1,4 @@
-# Installing DealMaker (`Quota Quinn` — Quinn ↔ Quincy)
+# Installing DealMaker (`Quota Quincy` — Quincy ↔ Quinn)
 
 DealMaker ships a zero-dependency, cross-platform **9-harness installer & updater** (`scripts/install-all.js`, Node.js `>= 18`, `shell: false` on every child process).
 

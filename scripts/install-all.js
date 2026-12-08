@@ -2579,7 +2579,7 @@ function main() {
         '  --harness <id[,id...]>            Sync only selected harness(es) (repeatable/csv; alias: --harnesses; allowed: claude, codex, copilot, grok, antigravity, gemini, pi, opencode, cursor)',
         '  --sloptimize[=auto|enabled|disabled]  Configure SlopTimize (st) token-savings mode (default: CREW_SLOPTIMIZE_MODE or auto)',
         '  --no-sloptimize                   Disable SlopTimize (st) prefixing cleanly (alias for --sloptimize=disabled)',
-        '  --graph-nav[=auto|enabled|disabled]   Configure RustyGraphify graph-navigation mode (default: CREW_GRAPH_NAVIGATION_MODE or auto)',
+        '  --graph-nav[=auto|enabled|disabled]   Configure CrewGraph (crew-graph) graph-navigation mode (default: CREW_GRAPH_NAVIGATION_MODE or auto)',
         '  --no-graph-nav                    Disable graph navigation cleanly (alias for --graph-nav=disabled)',
         '  --antigravity-mode=<skills|agents>    Toggle Antigravity 1x skills mode vs 4x custom agents (default: CREW_ANTIGRAVITY_MODE or skills)',
         '  --antigravity-skills              Alias for --antigravity-mode=skills (1x quota-safe skills)',

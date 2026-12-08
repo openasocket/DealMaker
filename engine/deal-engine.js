@@ -125,6 +125,7 @@ const PROTECTED_TOP_LEVEL_NAMES_LOWER = new Set(
     '.crew.json',
     '.maestro',
     '.sloptimize',
+    '.propellerhead-graph',
     '.dealmaker.json',
     '.rainmaker-inbox.jsonl',
     '.tinfoil.json',

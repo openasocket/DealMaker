@@ -2,9 +2,11 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { spawnSync } = require('node:child_process');
 
 const installer = require('../scripts/install-tools');
@@ -16,18 +18,23 @@ const PACKAGE_JSON_PATH = path.join(REPO_ROOT, 'package.json');
 function makeSandbox(t) {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dealmaker-install-tools-')));
   const homeDir = path.join(base, 'home');
+  const crewDir = path.join(base, 'crew-config');
   const emptyBin = path.join(base, 'empty-bin');
   fs.mkdirSync(homeDir, { recursive: true });
+  fs.mkdirSync(crewDir, { recursive: true });
   fs.mkdirSync(emptyBin, { recursive: true });
 
   const sandbox = {
     base,
     homeDir,
+    crewDir,
     emptyBin,
     env: {
       PATH: emptyBin,
       HOME: homeDir,
       USERPROFILE: homeDir,
+      XDG_CONFIG_HOME: path.join(homeDir, '.config'),
+      CREW_CONFIG_DIR: crewDir,
     },
     cleanup() {
       fs.rmSync(base, { recursive: true, force: true });
@@ -64,13 +71,13 @@ describe('DealMaker Cross-Platform Local CLI Installer (scripts/install-tools.js
         {
           args: ['--check', '--json'],
           expectedMode: 'check',
-          expectedIds: ['jq', 'duckdb', 'pandoc', 'typst'],
+          expectedIds: ['jq', 'duckdb', 'pandoc', 'typst', 'crew-graph'],
           noSudo: false,
         },
         {
           args: ['--list', '--json'],
           expectedMode: 'list',
-          expectedIds: ['jq', 'duckdb', 'pandoc', 'typst'],
+          expectedIds: ['jq', 'duckdb', 'pandoc', 'typst', 'crew-graph'],
           noSudo: false,
         },
         {
@@ -86,9 +93,15 @@ describe('DealMaker Cross-Platform Local CLI Installer (scripts/install-tools.js
           noSudo: false,
         },
         {
+          args: ['--dry-run', '--category', 'graph', '--json'],
+          expectedMode: 'dry-run',
+          expectedIds: ['crew-graph'],
+          noSudo: false,
+        },
+        {
           args: ['--dry-run', '--category', 'all', '--json'],
           expectedMode: 'dry-run',
-          expectedIds: ['jq', 'duckdb', 'pandoc', 'typst'],
+          expectedIds: ['jq', 'duckdb', 'pandoc', 'typst', 'crew-graph'],
           noSudo: false,
         },
         {
@@ -140,6 +153,7 @@ describe('DealMaker Cross-Platform Local CLI Installer (scripts/install-tools.js
         platform: 'darwin',
         managers: { brew: '/opt/homebrew/bin/brew', cargo: '/opt/cargo/bin/cargo' },
         installedTools: {},
+        graphOwnership: { owner: 'dealmaker', ownedByFlashmob: false, canWriteGraph: true },
         spawnFn: forbiddenSpawn,
       };
 
@@ -148,9 +162,9 @@ describe('DealMaker Cross-Platform Local CLI Installer (scripts/install-tools.js
         assert.equal(report.ok, true);
         assert.equal(report.exitCode, 0);
         assert.equal(report.dryRun, true);
-        assert.equal(report.results.length, 4);
+        assert.equal(report.results.length, 5);
         if (mode === 'dry-run') {
-          assert.equal(report.summary.wouldInstall, 4);
+          assert.equal(report.summary.wouldInstall, 5);
           assert.ok(report.results.every((r) => r.status === 'would-install'));
         }
       }
@@ -164,7 +178,7 @@ describe('DealMaker Cross-Platform Local CLI Installer (scripts/install-tools.js
       });
       assert.equal(enclaveReport.ok, true);
       assert.equal(enclaveReport.enclave, true);
-      assert.equal(enclaveReport.summary.enclaveOfflineOnly, 4);
+      assert.equal(enclaveReport.summary.enclaveOfflineOnly, 5);
       assert.ok(enclaveReport.results.every((r) => r.status === 'enclave-offline-check-only'));
 
       assert.equal(spawnCount, 0, 'spawnFn must never have been invoked');
@@ -320,11 +334,14 @@ describe('DealMaker Cross-Platform Local CLI Installer (scripts/install-tools.js
   });
 
   describe('4. Cross-platform plan resolution (darwin, linux, win32) & --no-sudo non-root fallback', () => {
-    it('darwin: selects brew (non-root) for all 4 tools and falls back to cargo for typst when brew is absent', () => {
+    it('darwin: selects brew (non-root) for data/export tools and falls back to cargo for typst and crew-graph when brew is absent', () => {
+      const soloOwnership = { owner: 'dealmaker', ownedByFlashmob: false, canWriteGraph: true };
       const planBrew = installer.resolveInstallPlan({
         platform: 'darwin',
+        categories: ['data', 'export'],
         managers: { brew: '/opt/homebrew/bin/brew' },
         installedTools: {},
+        graphOwnership: soloOwnership,
       });
       assert.equal(planBrew.platform, 'darwin');
       assert.equal(planBrew.toInstall, 4);
@@ -339,18 +356,29 @@ describe('DealMaker Cross-Platform Local CLI Installer (scripts/install-tools.js
 
       const planCargoOnly = installer.resolveInstallPlan({
         platform: 'darwin',
-        tools: ['typst', 'jq'],
+        tools: ['typst', 'jq', 'crew-graph'],
         managers: { cargo: '/opt/cargo/bin/cargo' },
         installedTools: {},
+        graphOwnership: soloOwnership,
       });
       const byId = Object.fromEntries(planCargoOnly.items.map((i) => [i.id, i]));
       assert.equal(byId.typst.action, 'install');
       assert.equal(byId.typst.manager, 'cargo');
       assert.deepEqual(byId.typst.args, ['install', '--locked', 'typst-cli']);
+      assert.equal(byId['crew-graph'].action, 'install');
+      assert.equal(byId['crew-graph'].manager, 'cargo');
+      assert.deepEqual(byId['crew-graph'].args, [
+        'install',
+        '--git',
+        'https://github.com/openasocket/crew-graph.git',
+        '--locked',
+        'crew-graph',
+      ]);
       assert.equal(byId.jq.action, 'manual-required');
     });
 
     it('linux: uses sudo with apt/pacman when allowed, and skips root managers in favor of brew/cargo or manual under --no-sudo', () => {
+      const soloOwnership = { owner: 'dealmaker', ownedByFlashmob: false, canWriteGraph: true };
       const linuxManagers = {
         apt: '/usr/bin/apt-get',
         pacman: '/usr/bin/pacman',
@@ -362,8 +390,10 @@ describe('DealMaker Cross-Platform Local CLI Installer (scripts/install-tools.js
       // Default non-root Linux uses sudo + apt-get for jq/duckdb/pandoc and sudo + pacman for typst
       const planDefault = installer.resolveInstallPlan({
         platform: 'linux',
+        categories: ['data', 'export'],
         managers: linuxManagers,
         installedTools: {},
+        graphOwnership: soloOwnership,
         noSudo: false,
         isRoot: false,
       });
@@ -379,8 +409,10 @@ describe('DealMaker Cross-Platform Local CLI Installer (scripts/install-tools.js
       // Under --no-sudo, skips apt/dnf/pacman and picks user-space brew (needsRoot: false, usesSudo: false)
       const planNoSudo = installer.resolveInstallPlan({
         platform: 'linux',
+        categories: ['data', 'export'],
         managers: linuxManagers,
         installedTools: {},
+        graphOwnership: soloOwnership,
         noSudo: true,
         isRoot: false,
       });
@@ -395,8 +427,10 @@ describe('DealMaker Cross-Platform Local CLI Installer (scripts/install-tools.js
       // Under --no-sudo with only apt + sudo + cargo (no brew): typst uses cargo, others require manual install
       const planNoSudoNoBrew = installer.resolveInstallPlan({
         platform: 'linux',
+        categories: ['data', 'export'],
         managers: { apt: '/usr/bin/apt-get', sudo: '/usr/bin/sudo', cargo: '/opt/cargo/bin/cargo' },
         installedTools: {},
+        graphOwnership: soloOwnership,
         noSudo: true,
         isRoot: false,
       });
@@ -414,6 +448,7 @@ describe('DealMaker Cross-Platform Local CLI Installer (scripts/install-tools.js
         tools: ['jq'],
         managers: { apt: '/usr/bin/apt-get' },
         installedTools: {},
+        graphOwnership: soloOwnership,
         noSudo: false,
         isRoot: true,
       });
@@ -423,14 +458,17 @@ describe('DealMaker Cross-Platform Local CLI Installer (scripts/install-tools.js
     });
 
     it('win32: prefers winget/scoop (non-root) and skips choco (needsRoot: true) under --no-sudo', () => {
+      const soloOwnership = { owner: 'dealmaker', ownedByFlashmob: false, canWriteGraph: true };
       const planWinget = installer.resolveInstallPlan({
         platform: 'win32',
+        categories: ['data', 'export'],
         managers: {
           winget: 'C:\\Windows\\System32\\winget.exe',
           scoop: 'C:\\Tools\\scoop\\shims\\scoop.cmd',
           choco: 'C:\\ProgramData\\chocolatey\\bin\\choco.exe',
         },
         installedTools: {},
+        graphOwnership: soloOwnership,
         noSudo: true,
       });
       assert.equal(planWinget.platform, 'win32');
@@ -672,6 +710,170 @@ describe('DealMaker Cross-Platform Local CLI Installer (scripts/install-tools.js
       const inv = installer.resolveWindowsSafeInvocation(cmdPath, ['install', 'jq'], {}, { platform: 'win32' });
       assert.equal(inv.binary, cmdPath, 'Symlinked sibling .ps1 must not be executed');
       assert.deepEqual(inv.args, ['install', 'jq']);
+    });
+  });
+
+  describe('7. Option A crew-graph installer (SHA-256 prebuilt + cargo fallback) & CrewFlashMob ownership deferral', () => {
+    function buildSingleFileTarGz(fileName, contentBuf) {
+      const header = Buffer.alloc(512, 0);
+      header.write(fileName, 0, Math.min(100, Buffer.byteLength(fileName)), 'utf8');
+      header.write('0000755\0', 100, 8, 'utf8');
+      header.write('0000000\0', 108, 8, 'utf8');
+      header.write('0000000\0', 116, 8, 'utf8');
+      const sizeOctal = `${contentBuf.length.toString(8).padStart(11, '0')}\0`;
+      header.write(sizeOctal, 124, 12, 'utf8');
+      header.write('00000000000\0', 136, 12, 'utf8');
+      header.write('        ', 148, 8, 'utf8');
+      header[156] = 0x30; // regular file '0'
+      header.write('ustar\0', 257, 6, 'utf8');
+      header.write('00', 263, 2, 'utf8');
+      let chksum = 0;
+      for (let i = 0; i < 512; i += 1) chksum += header[i];
+      header.write(`${chksum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'utf8');
+
+      const paddedLen = Math.ceil(contentBuf.length / 512) * 512;
+      const body = Buffer.alloc(paddedLen, 0);
+      contentBuf.copy(body, 0);
+      const trailer = Buffer.alloc(1024, 0);
+      return zlib.gzipSync(Buffer.concat([header, body, trailer]));
+    }
+
+    it('resolves all 5 prebuilt openasocket/crew-graph release assets, verifies SHA-256, rejects tampered/untrusted URLs, and installs atomically in solo mode', async (t) => {
+      const sb = makeSandbox(t);
+
+      const expectedAssets = [
+        ['darwin', 'arm64', 'crew-graph-aarch64-apple-darwin.tar.gz', 'crew-graph'],
+        ['darwin', 'x64', 'crew-graph-x86_64-apple-darwin.tar.gz', 'crew-graph'],
+        ['linux', 'x64', 'crew-graph-x86_64-unknown-linux-gnu.tar.gz', 'crew-graph'],
+        ['linux', 'arm64', 'crew-graph-aarch64-unknown-linux-gnu.tar.gz', 'crew-graph'],
+        ['win32', 'x64', 'crew-graph-x86_64-pc-windows-msvc.zip', 'crew-graph.exe'],
+      ];
+      for (const [plat, arch, assetName, binName] of expectedAssets) {
+        const asset = installer.getCrewGraphReleaseAsset(plat, arch);
+        assert.ok(asset);
+        assert.equal(asset.assetName, assetName);
+        assert.equal(asset.binaryName, binName);
+        assert.equal(
+          asset.downloadUrl,
+          `https://github.com/openasocket/crew-graph/releases/latest/download/${assetName}`
+        );
+        assert.equal(
+          asset.checksumsUrl,
+          'https://github.com/openasocket/crew-graph/releases/latest/download/SHA256SUMS.txt'
+        );
+      }
+
+      // HTTPS allowlist enforcement
+      assert.throws(() => installer.validateReleaseHttpsUrl('http://github.com/openasocket/crew-graph'), /non-HTTPS/i);
+      assert.throws(() => installer.validateReleaseHttpsUrl('https://evil.example.com/crew-graph.tar.gz'), /untrusted release host/i);
+
+      // Solo CLI --category graph --dry-run --json prefers SHA-256 github-release from openasocket/crew-graph
+      const dryRes = runInstallerCli(['--dry-run', '--category', 'graph', '--json'], { env: sb.env, cwd: REPO_ROOT });
+      assert.equal(dryRes.status, 0, dryRes.stderr);
+      const dryJson = JSON.parse(dryRes.stdout);
+      assert.equal(dryJson.results.length, 1);
+      assert.equal(dryJson.results[0].id, 'crew-graph');
+      assert.equal(dryJson.results[0].manager, 'github-release');
+      assert.equal(dryJson.results[0].status, 'would-install');
+      assert.match(dryJson.results[0].command, /https:\/\/github\.com\/openasocket\/crew-graph\/releases\/latest\/download\/crew-graph-/);
+
+      // End-to-end offline SHA-256 verification + tar.gz extraction + atomic install into sandbox ~/.local/bin
+      const fakeBinContent = Buffer.from('#!/bin/sh\necho crew-graph-ok\n', 'utf8');
+      const tarGz = buildSingleFileTarGz('crew-graph', fakeBinContent);
+      const tarSha = crypto.createHash('sha256').update(tarGz).digest('hex');
+      const sumsText = `${tarSha}  crew-graph-aarch64-apple-darwin.tar.gz\n`;
+
+      const installed = await installer.installCrewGraphFromReleaseAsync({
+        env: sb.env,
+        platform: 'darwin',
+        arch: 'arm64',
+        fetchBufferFn: async (url) => {
+          if (url.endsWith('SHA256SUMS.txt')) return Buffer.from(sumsText, 'utf8');
+          if (url.endsWith('crew-graph-aarch64-apple-darwin.tar.gz')) return tarGz;
+          throw new Error(`Unexpected URL: ${url}`);
+        },
+      });
+      assert.equal(installed.ok, true);
+      assert.equal(installed.sha256, tarSha);
+      assert.equal(installed.installPath, path.join(sb.homeDir, '.local', 'bin', 'crew-graph'));
+      assert.deepEqual(fs.readFileSync(installed.installPath), fakeBinContent);
+
+      // Tampered archive fails SHA-256 check fail-closed
+      const tampered = Buffer.concat([tarGz, Buffer.from([0x00])]);
+      assert.throws(
+        () => installer.verifyBinarySha256(tampered, sumsText, 'crew-graph-aarch64-apple-darwin.tar.gz'),
+        /SHA-256 verification failed/
+      );
+
+      // Path-traversal tar entry rejected
+      const traversalTar = buildSingleFileTarGz('../crew-graph', fakeBinContent);
+      assert.throws(
+        () => installer.extractBinaryFromTarGz(traversalTar, 'crew-graph'),
+        /path-traversal/i
+      );
+
+      // Enclave mode refuses network release download
+      await assert.rejects(
+        () => installer.installCrewGraphFromReleaseAsync({
+          env: sb.env,
+          platform: 'darwin',
+          arch: 'arm64',
+          enclave: true,
+          fetchBufferFn: async () => {
+            throw new Error('fetchBufferFn must not be called in enclave mode');
+          },
+        }),
+        /enclave/i
+      );
+    });
+
+    it('defers crew-graph management cleanly to CrewFlashMob when $CREW_CONFIG_DIR/graph-owner.json has owner=crew-flashmob', async (t) => {
+      const sb = makeSandbox(t);
+      fs.writeFileSync(
+        path.join(sb.crewDir, 'graph-owner.json'),
+        JSON.stringify({ schemaVersion: 1, owner: 'crew-flashmob', version: '0.5.0' }, null, 2),
+        'utf8'
+      );
+
+      // CLI --dry-run --tools crew-graph --json reports delegated-to-flashmob without attempting install
+      const cliRes = runInstallerCli(['--dry-run', '--tools', 'crew-graph', '--json'], { env: sb.env, cwd: REPO_ROOT });
+      assert.equal(cliRes.status, 0, cliRes.stderr);
+      const cliJson = JSON.parse(cliRes.stdout);
+      assert.equal(cliJson.ok, true);
+      assert.equal(cliJson.graphOwner, 'crew-flashmob');
+      assert.equal(cliJson.graphOwnedByFlashmob, true);
+      assert.equal(cliJson.summary.delegatedToFlashmob, 1);
+      assert.equal(cliJson.summary.wouldInstall, 0);
+      assert.equal(cliJson.results[0].id, 'crew-graph');
+      assert.equal(cliJson.results[0].action, 'delegated-to-flashmob');
+      assert.equal(cliJson.results[0].status, 'delegated-to-flashmob');
+      assert.equal(cliJson.results[0].managedBy, 'crew-flashmob');
+      assert.equal(cliJson.results[0].command, 'crew-flashmob graph refresh');
+
+      // Live install mode with FlashMob owner must NEVER spawn or download crew-graph
+      let invoked = false;
+      const asyncReport = await installer.runInstallerAsync({
+        mode: 'install',
+        dryRun: false,
+        env: sb.env,
+        tools: ['crew-graph'],
+        platform: 'darwin',
+        arch: 'arm64',
+        installedTools: {},
+        spawnFn: () => {
+          invoked = true;
+          throw new Error('spawnFn must not run when crew-flashmob owns graph');
+        },
+        downloadReleaseFn: () => {
+          invoked = true;
+          throw new Error('downloadReleaseFn must not run when crew-flashmob owns graph');
+        },
+      });
+      assert.equal(invoked, false);
+      assert.equal(asyncReport.ok, true);
+      assert.equal(asyncReport.exitCode, 0);
+      assert.equal(asyncReport.results[0].status, 'delegated-to-flashmob');
+      assert.equal(asyncReport.summary.delegatedToFlashmob, 1);
     });
   });
 });

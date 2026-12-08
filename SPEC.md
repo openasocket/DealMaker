@@ -24,7 +24,7 @@ DealMaker/
 ├── SPEC.md                              # This engineering specification
 ├── package.json                         # Zero-dependency Node >=18 package ("name": "dealmaker", "version": "0.2.1", bin.dealmaker-sync)
 ├── crew-persona.json                    # §4.5 Crew Presence Registry descriptor (pipelinePriority: 130, 9 installerTargets)
-├── .gitignore                           # Ignores .crew/flashmob/, /rustygraphify-out/, .sloptimize/ & temp artifacts
+├── .gitignore                           # Ignores .crew/flashmob/, /.crew/graph.json, /.propellerhead-graph/, .sloptimize/ & temp artifacts
 ├── favicon.ico                          # Root multi-size ICO synced with assets/favicon.ico
 ├── plugin.json                          # Root harness manifest (skills: "./skills", agents: "./agents", no hooks key)
 ├── gemini-extension.json                # Gemini CLI extension manifest (contextFileName: AGENTS.md)
@@ -74,7 +74,7 @@ DealMaker/
 │   ├── cursor-hooks.json                # Cursor hooks v1 registry (sessionStart, subagentStart, beforeSubmitPrompt, preToolUse)
 │   ├── cursor-adapter.js                # Cursor <-> native hook protocol bridge (shell: false, exit 2 fail-closed on deny)
 │   ├── ensemble.js                      # §4.5 dynamic persona registry, 13-persona CREW_PIPELINE_ORDER & Layer-2 detectHarness()
-│   ├── tooling.js                       # Tri-state (auto|enabled|disabled) SlopTimize (st) & RustyGraphify policy/probe helper
+│   ├── tooling.js                       # Tri-state (auto|enabled|disabled) SlopTimize (st) & CrewGraph (crew-graph) ownership/probe helper
 │   ├── lib.js                           # Levels, personas (quincy|quinn), $CREW_CONFIG_DIR resolver, atomic state & hook I/O
 │   ├── memory.js                        # Unified $CREW_CONFIG_DIR 3-Tier Memory, Compartment Wall, GRPO & Anti-Poisoning Gate
 │   ├── ledger.js                        # Single-owner .dealmaker.json, RT-GATE-01 censorship, handoff validators, inbox & envelopes
@@ -239,7 +239,7 @@ $CREW_CONFIG_DIR/
 
 ## 8. Shipped Standalone Subsystems, Platform Helpers & Installer CLI
 
-- **Standalone Tooling Policy (`hooks/tooling.js`):** Tri-state (`auto` | `enabled` | `disabled`) policy resolver and `<1 ms` binary/repo prober (zero child spawns) for SlopTimize (`st`) and RustyGraphify graph navigation (`CREW_SLOPTIMIZE_MODE`, `ST_DISABLED=1`, `CREW_GRAPH_NAVIGATION_MODE`, `$CREW_CONFIG_DIR/agents/dealmaker/config.json`, `$CREW_CONFIG_DIR/registry.json`).
+- **Standalone Tooling Policy (`hooks/tooling.js`):** Tri-state (`auto` | `enabled` | `disabled`) policy resolver, `<1 ms` binary/repo prober (zero child spawns), and Option A solo-to-CrewFlashMob graph ownership handoff for SlopTimize (`st`) and CrewGraph (`crew-graph` -> `.crew/graph.json`, `$CREW_CONFIG_DIR/graph-owner.json`, read-only fallbacks `.propellerhead-graph/graph.json` and `rustygraphify-out/graph.json`, `CREW_SLOPTIMIZE_MODE`, `ST_DISABLED=1`, `CREW_GRAPH_NAVIGATION_MODE`, `$CREW_CONFIG_DIR/agents/dealmaker/config.json`, `$CREW_CONFIG_DIR/registry.json`).
 - **Filesystem Safety Primitives (`lib/fs-safe.js`):** Shared fail-closed helpers enforcing symlink rejection (`O_NOFOLLOW` + `lstatSync`), bounded regular-file reads, strict plain-object JSON parsing, `O_EXCL`/`O_NOFOLLOW` atomic writes with `.tmp` cleanup, safe atomic tree copies (`copyTreeSafe`), and dangling-symlink-aware removals (`removePathSafe`).
 - **Antigravity 1× Skills Mode (`scripts/antigravity-mode.js`):** Reversible toggle avoiding Antigravity CLI `>= 1.5.17`'s 4× custom-agent quota multiplier by moving plugin `agents/` ↔ `agents.disabled/`, pruning/restoring manifest `agents` references, and managing a fenced 1× delegation block in `~/.gemini/GEMINI.md` (default `skills`, overridable via `CREW_ANTIGRAVITY_MODE` or `--antigravity-mode`).
 - **Codex Config Migration (`scripts/codex-config.js`):** Delegates legacy `features.multi_agent` migration in Codex `config.toml` to `codex app-server` (never brittle regex edits) with scrubbed child environments (`shell: false`, rejecting dangerous loader/shell/git injection vars and unsafe script extensions), whereas `scripts/install-all.js` (`mergeCodexConfigToml`) merges `[marketplaces.dealmaker]` and `[plugins."dealmaker@dealmaker"]`.

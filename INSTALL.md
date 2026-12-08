@@ -98,12 +98,13 @@ node scripts/install-all.js --harness codex --harness antigravity
 - `--no-pull` — Explicitly disable git pull (matches the safe default).
 
 ### Optional Crew Tooling Policy
-Live sync persists the resolved SlopTimize (`st`) and RustyGraphify graph-navigation policy to `$CREW_CONFIG_DIR/agents/dealmaker/config.json`:
+Live sync persists the resolved SlopTimize (`st`) and CrewGraph (`crew-graph`, https://github.com/openasocket/crew-graph) graph-navigation policy to `$CREW_CONFIG_DIR/agents/dealmaker/config.json`:
 
 - `--sloptimize[=auto|enabled|disabled]` (or `--sloptimize <mode>`) — Configure SlopTimize (`st`) command-output condensation mode. Passing bare `--sloptimize` without a value resolves to `enabled` (default when omitted: `CREW_SLOPTIMIZE_MODE`, `ST_DISABLED=1`, persisted config, or `auto`).
 - `--no-sloptimize` — Disable SlopTimize (`st`) prefixing cleanly (alias for `--sloptimize=disabled`).
-- `--graph-nav[=auto|enabled|disabled]` (or `--graph-nav <mode>`) — Configure RustyGraphify codebase graph-navigation mode. Passing bare `--graph-nav` without a value resolves to `enabled` (default when omitted: `CREW_GRAPH_NAVIGATION_MODE`, persisted config, or `auto`).
+- `--graph-nav[=auto|enabled|disabled]` (or `--graph-nav <mode>`) — Configure CrewGraph (`crew-graph`) codebase graph-navigation mode. Passing bare `--graph-nav` without a value resolves to `enabled` (default when omitted: `CREW_GRAPH_NAVIGATION_MODE`, persisted config, or `auto`).
 - `--no-graph-nav` — Disable graph navigation cleanly (alias for `--graph-nav=disabled`).
+- **Standalone `crew-graph` install & CrewFlashMob handoff:** In solo DealMaker mode, install `crew-graph` via `node scripts/install-tools.js --tools crew-graph` (downloads SHA-256-verified prebuilt binaries from `https://github.com/openasocket/crew-graph/releases/latest/download/`, with `cargo install --git https://github.com/openasocket/crew-graph.git --locked crew-graph` fallback) and build with `crew-graph build --json --owner dealmaker --respect-owner`. When CrewFlashMob is installed (`$CREW_CONFIG_DIR/graph-owner.json` has `"owner": "crew-flashmob"`), DealMaker yields graph installs/writes to CrewFlashMob and reads `.crew/graph.json` read-only (refresh via `crew-flashmob graph refresh`).
 - **Environment variables:** `ST_DISABLED=1` (disables `st`), `CREW_SLOPTIMIZE_MODE`, `CREW_GRAPH_NAVIGATION_MODE`, `CREW_SLOPTIMIZE_PROMPT` (verified prompt file path), and `CREW_GRAPH_NAVIGATION_PROMPT` (verified prompt file path).
 
 ---

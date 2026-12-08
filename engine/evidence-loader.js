@@ -193,6 +193,7 @@ const SKIP_SCAN_DIRS = new Set([
   'node_modules',
   '.local',
   'coverage',
+  '.propellerhead-graph',
   'rustygraphify-out',
   '.sloptimize',
   '.maestro',

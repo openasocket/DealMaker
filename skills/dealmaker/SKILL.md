@@ -46,8 +46,8 @@ No unshipped items, off-policy discounts, unverified certs (*Control Readiness &
 
 ## Codebase Graph Navigation (Standalone Lazy-Load)
 
-- **Graph nav:** Skip for non-code GTM/sales work, single-file edits, or unconfigured repos. Validate (`CREW_GRAPH_NAVIGATION_MODE!=disabled`, `command -v st rustygraphify` + `test -f rustygraphify-out/graph.json` or `st graph stats`); ONLY if active, lazy-load `graph-navigation.md` via `$CREW_GRAPH_NAVIGATION_PROMPT` or `executiveModel.graphNavigationPromptPath` in `$CREW_CONFIG_DIR/registry.json`, else skip cleanly.
-- **SlopTimize (`st`):** If `ST_DISABLED!=1`, `CREW_SLOPTIMIZE_MODE!=disabled`, and `command -v st` succeeds, prefix shell commands with `st` and lazy-load `sloptimize.md` via `$CREW_SLOPTIMIZE_PROMPT` or `executiveModel.sloptimizePromptPath`; else run ordinary commands with zero `st` prefixing.
+- **Graph nav:** Skip for non-code/unconfigured repos. Check `CREW_GRAPH_NAVIGATION_MODE!=disabled`, `command -v crew-graph st`, `test -f .crew/graph.json` or `st graph stats`; `graph-owner.json` `owner=crew-flashmob` -> read-only (`crew-flashmob graph refresh`), else `crew-graph build --json --owner dealmaker --respect-owner`; load `graph-navigation.md` (`$CREW_GRAPH_NAVIGATION_PROMPT`/`executiveModel.graphNavigationPromptPath` in `$CREW_CONFIG_DIR/registry.json`), else skip cleanly.
+- **SlopTimize (`st`):** If `ST_DISABLED!=1`, `CREW_SLOPTIMIZE_MODE!=disabled`, `command -v st`, prefix cmds with `st` & load `sloptimize.md` (`$CREW_SLOPTIMIZE_PROMPT`/`executiveModel.sloptimizePromptPath`), else zero `st` prefixing.
 
 ## Levels & Automation
 

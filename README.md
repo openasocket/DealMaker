@@ -17,7 +17,7 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/version-v0.2.1%20%C2%B7%20AGPL--3.0-0f766e?style=flat-square&labelColor=0b1120" alt="v0.2.1 · AGPL-3.0-only">
+  <img src="https://img.shields.io/badge/version-v0.2.2%20%C2%B7%20AGPL--3.0-0f766e?style=flat-square&labelColor=0b1120" alt="v0.2.2 · AGPL-3.0-only">
   <img src="https://img.shields.io/badge/node-%3E%3D%2018%20%C2%B7%200%20deps-1e293b?style=flat-square&labelColor=0b1120" alt="Node >= 18 · 0 dependencies">
   <img src="https://img.shields.io/badge/harnesses-9%20supported-0d9488?style=flat-square&labelColor=0b1120" alt="9 harnesses supported">
   <img src="https://img.shields.io/badge/tests-232%20passing-15803d?style=flat-square&labelColor=0b1120" alt="232 tests passing">

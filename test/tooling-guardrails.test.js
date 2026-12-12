@@ -621,4 +621,82 @@ describe('DealMaker Context-Cost, Tooling Manifest, Packaging & Security Guardra
       assert.equal(st.isFile() && !st.isSymbolicLink(), true, `Synced file ${expectedRel} must be a regular file`);
     }
   });
+
+  it('8. aligns all agent maxTurns/max_turns caps with CrewFlashMob v0.8.8 floors (>= 500 primary/worker/audit, >= 350 read-only verifier/reviewer) and bans soft tool-call caps', () => {
+    const CREWFLASHMOB_HARD_MAX = 500;
+    const READONLY_VERIFIER_FLOOR = 350;
+    const agentFiles = walkFiles(path.join(REPO_ROOT, 'agents'), (full) => full.endsWith('.md'));
+    assert.ok(agentFiles.length >= 2, `Expected at least 2 agent files under agents/, found ${agentFiles.length}`);
+
+    for (const full of agentFiles) {
+      const rel = relFromRepo(full);
+      const raw = fs.readFileSync(full, 'utf8');
+      const fm = parseFrontmatter(raw, rel);
+      const isReadOnlyReviewer =
+        /(?:reviewer|verifier)\.md$/i.test(rel) && /^permissionMode\s*:\s*plan\b/m.test(fm);
+      const requiredFloor = isReadOnlyReviewer ? READONLY_VERIFIER_FLOOR : CREWFLASHMOB_HARD_MAX;
+
+      const capMatches = [...fm.matchAll(/^(?:maxTurns|max_turns)\s*:\s*(\S+)/gm)];
+      assert.equal(
+        capMatches.length,
+        1,
+        `${rel} frontmatter must declare exactly one maxTurns/max_turns cap`
+      );
+      const capValue = Number(capMatches[0][1]);
+      assert.ok(
+        Number.isInteger(capValue) && capValue >= requiredFloor,
+        `${rel} turn cap (${capMatches[0][1]}) must be an integer >= ${requiredFloor} (CrewFlashMob v0.8.8 floor)`
+      );
+    }
+
+    // Ensure no runtime code, docs, or skills declare any low maxTurns/max_turns cap below the floor
+    const scannedFiles = [
+      ...agentFiles,
+      ...walkFiles(path.join(REPO_ROOT, 'skills'), (full) => full.endsWith('.md')),
+      ...walkFiles(path.join(REPO_ROOT, 'rules')),
+      ...walkFiles(path.join(REPO_ROOT, 'hooks'), (full) => full.endsWith('.js')),
+      ...walkFiles(path.join(REPO_ROOT, 'engine'), (full) => full.endsWith('.js')),
+      ...walkFiles(path.join(REPO_ROOT, 'scripts'), (full) => full.endsWith('.js')),
+      path.join(REPO_ROOT, 'AGENTS.md'),
+      path.join(REPO_ROOT, 'README.md'),
+      path.join(REPO_ROOT, 'SPEC.md'),
+    ].filter((full) => fs.existsSync(full));
+
+    const inlineCapRe = /\b(?:maxTurns|max_turns)\s*[:=]\s*(\d+)\b/g;
+    for (const full of scannedFiles) {
+      const rel = relFromRepo(full);
+      const content = fs.readFileSync(full, 'utf8');
+      let m;
+      while ((m = inlineCapRe.exec(content)) !== null) {
+        const val = Number(m[1]);
+        const isReadOnly = /(?:reviewer|verifier)\.md$/i.test(rel);
+        const floor = isReadOnly ? READONLY_VERIFIER_FLOOR : CREWFLASHMOB_HARD_MAX;
+        assert.ok(
+          val >= floor,
+          `${rel} declares turn cap ${val} below CrewFlashMob v0.8.8 floor (${floor})`
+        );
+      }
+    }
+
+    // Ensure no soft tool-call caps exist in skills, agent briefs, rules, or AGENTS.md
+    const briefFiles = [
+      ...agentFiles,
+      ...walkFiles(path.join(REPO_ROOT, 'skills'), (full) => full.endsWith('.md')),
+      ...walkFiles(path.join(REPO_ROOT, 'rules')),
+      path.join(REPO_ROOT, 'AGENTS.md'),
+    ].filter((full) => fs.existsSync(full));
+
+    const softToolCallCapRe =
+      /\b(?:(?:at most|max(?:imum)?|up to|no more than|limit(?:ed)? to|cap(?:ped)? at)\s+\d+\s+tool[\s-]?calls?|\d+\s+tool[\s-]?calls?\s+(?:max(?:imum)?|limit|cap))\b/i;
+    for (const full of briefFiles) {
+      const rel = relFromRepo(full);
+      const content = fs.readFileSync(full, 'utf8');
+      const match = content.match(softToolCallCapRe);
+      assert.equal(
+        match,
+        null,
+        `${rel} must not contain soft tool-call cap "${match && match[0]}"`
+      );
+    }
+  });
 });

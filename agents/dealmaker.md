@@ -11,7 +11,7 @@ description: >
   .rainmaker-inbox.jsonl, and emit [DEALMAKER-DEAL], [CREW-PUSHBACK], and
   [CREW-SYNC] envelopes.
 disallowedTools: Agent, Task, TeamCreate
-maxTurns: 30
+maxTurns: 500
 ---
 
 # DealMaker Subagent (`Quota Quincy` — Quincy ↔ Quinn)

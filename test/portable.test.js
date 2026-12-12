@@ -28,6 +28,7 @@ const REQUIRED_FILES = [
   // CI workflow
   '.github/workflows/ci.yml',
   // Shared libraries
+  'lib/auto-update.js',
   'lib/fs-safe.js',
   // 9-harness manifests & adapters
   'plugin.json',

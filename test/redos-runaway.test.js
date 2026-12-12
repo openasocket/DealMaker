@@ -38,6 +38,7 @@ const SOURCE_FILES = [
   'hooks/session-start.js',
   'hooks/subagent-start.js',
   'hooks/tooling.js',
+  'lib/auto-update.js',
   'lib/fs-safe.js',
   'pi-extension/index.js',
   'scripts/antigravity-mode.js',

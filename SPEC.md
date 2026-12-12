@@ -22,7 +22,7 @@ DealMaker/
 ├── LICENSE                              # GNU AGPL-3.0-only (verbatim FSF text)
 ├── README.md                            # Product overview, 3 gates, 9-harness install guide & Crew Universe integration
 ├── SPEC.md                              # This engineering specification
-├── package.json                         # Zero-dependency Node >=18 package ("name": "dealmaker", "version": "0.2.3", bin.dealmaker-sync)
+├── package.json                         # Zero-dependency Node >=18 package ("name": "dealmaker", "version": "0.2.4", bin.dealmaker-sync)
 ├── crew-persona.json                    # §4.5 Crew Presence Registry descriptor (pipelinePriority: 130, 9 installerTargets)
 ├── .gitignore                           # Ignores .crew/flashmob/, /.crew/graph.json, /.propellerhead-graph/, .sloptimize/ & temp artifacts
 ├── favicon.ico                          # Root multi-size ICO synced with assets/favicon.ico

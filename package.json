@@ -1,6 +1,6 @@
 {
   "name": "dealmaker",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "description": "B2B ICP targeting, warm and hyper-personalized outreach, discovery prep, objection playbooks, and proposal decks — grounded in shipped reality and explicit outbound confirmation.",
   "license": "AGPL-3.0-only",
@@ -53,6 +53,7 @@
     "install:all": "node scripts/install-all.js",
     "assets:build": "node scripts/build-assets.js",
     "check-tools": "node scripts/install-tools.js --check",
-    "install-tools": "node scripts/install-tools.js"
+    "install-tools": "node scripts/install-tools.js",
+    "auto-update": "node lib/auto-update.js"
   }
 }

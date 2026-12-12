@@ -35,6 +35,7 @@ const {
   INJECTION_CHAR_BUDGET,
   selectRelevantMemories,
 } = require('./memory');
+const { maybeSpawnBackgroundUpdateCheck } = require('../lib/auto-update');
 
 function resolveActivePersona(sessionId, cwd, cfg, env = process.env) {
   const sessionFile = personaStatePath(sessionId, env);
@@ -152,6 +153,14 @@ async function _runActivatedSessionStart() {
   const input = await readInput();
   const sessionId = input.session_id || input.sessionId || '';
   const cwd = input.cwd || process.cwd();
+  try {
+    maybeSpawnBackgroundUpdateCheck({
+      env: process.env,
+      harness: input && typeof input.harness === 'string' ? input.harness : null,
+    });
+  } catch {
+    // Best-effort zero-stdout daily solo auto-update trigger
+  }
   const sDir = typeof stateDir === 'function' ? stateDir(process.env) : null;
   const act = _act.resolveActivation('dealmaker', sessionId, process.env, {
     personaStateDir: sDir,

@@ -48,6 +48,7 @@ No unshipped items, off-policy discounts, unverified certs (*Control Readiness &
 
 - **Graph nav:** Skip for non-code/unconfigured repos. Check `CREW_GRAPH_NAVIGATION_MODE!=disabled`, `command -v crew-graph st`, `test -f .crew/graph.json` or `st graph stats`; `graph-owner.json` `owner=crew-flashmob` -> read-only (`crew-flashmob graph refresh`), else `crew-graph build --json --owner dealmaker --respect-owner`; load `graph-navigation.md` (`$CREW_GRAPH_NAVIGATION_PROMPT`/`executiveModel.graphNavigationPromptPath` in `$CREW_CONFIG_DIR/registry.json`), else skip cleanly.
 - **SlopTimize (`st`):** If `ST_DISABLED!=1`, `CREW_SLOPTIMIZE_MODE!=disabled`, `command -v st`, prefix cmds with `st` & load `sloptimize.md` (`$CREW_SLOPTIMIZE_PROMPT`/`executiveModel.sloptimizePromptPath`), else zero `st` prefixing.
+- **Micro-Spark:** If `CREW_MICROSPARK!=off`, `CREW_MICROSPARK_STANDALONE!=0`, `$CREW_CONFIG_DIR/microspark.json` (`crew-flashmob microspark persona-contract --persona dealmaker --json`); off/absent/trivial: 0-token skip. When: B2B packaging, buyer objections, positioning (Wave 1). How: 1 zero-tool check (stops buyer yes in 5m & fix?) -> 1-3 `SPARK_HYPOTHESIS | id=SPK-## | breaks=A#|none | target= | hypothesis= | check=` on real gap; `microspark toggle --persona dealmaker`.
 
 ## Levels & Automation
 

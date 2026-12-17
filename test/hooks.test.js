@@ -864,12 +864,13 @@ describe('DealMaker Hooks, Ensemble, Ledger, Handoffs, Guard, Prompt & Installer
   });
 
   describe('SessionStart Empty-Workspace Token Budget (hooks/session-start.js)', () => {
-    it('keeps empty-workspace hooks/session-start.js output strictly <= 1,100 estimated tokens (bytes / 4 <= 1100)', () => {
+    it('keeps empty-workspace hooks/session-start.js output strictly <= 1,220 estimated tokens (1,100 baseline + <=480B Micro-Spark hook)', () => {
+      const MAX_EMPTY_SESSION_TOKENS = 1220;
       const ctx = sessionStart.buildSessionContext({ session_id: 'budget-test', cwd: sb.cwd }, sb.env);
       const ctxBytes = Buffer.byteLength(ctx, 'utf8');
       assert.ok(
-        ctxBytes / 4 <= 1100,
-        `Empty-workspace buildSessionContext too large: ${ctxBytes} bytes (~${Math.ceil(ctxBytes / 4)} tokens, limit 1100)`
+        ctxBytes / 4 <= MAX_EMPTY_SESSION_TOKENS,
+        `Empty-workspace buildSessionContext too large: ${ctxBytes} bytes (~${Math.ceil(ctxBytes / 4)} tokens, limit ${MAX_EMPTY_SESSION_TOKENS})`
       );
       assert.match(ctx, /DEALMAKER MODE ACTIVE/);
       assert.match(ctx, /DealMaker Digest/);
@@ -885,17 +886,17 @@ describe('DealMaker Hooks, Ensemble, Ledger, Handoffs, Guard, Prompt & Installer
       assert.equal(res.status, 0, `session-start.js exited ${res.status}: ${res.stderr}`);
       const stdoutBytes = Buffer.byteLength(res.stdout, 'utf8');
       assert.ok(
-        stdoutBytes / 4 <= 1100,
-        `Empty-workspace session-start.js stdout too large: ${stdoutBytes} bytes (~${Math.ceil(stdoutBytes / 4)} tokens, limit 1100)`
+        stdoutBytes / 4 <= MAX_EMPTY_SESSION_TOKENS,
+        `Empty-workspace session-start.js stdout too large: ${stdoutBytes} bytes (~${Math.ceil(stdoutBytes / 4)} tokens, limit ${MAX_EMPTY_SESSION_TOKENS})`
       );
       const parsed = JSON.parse(res.stdout);
       assert.equal(parsed.hookSpecificOutput.hookEventName, 'SessionStart');
       assert.ok(
-        Buffer.byteLength(parsed.hookSpecificOutput.additionalContext, 'utf8') / 4 <= 1100,
-        'additionalContext must be <= 1,100 estimated tokens'
+        Buffer.byteLength(parsed.hookSpecificOutput.additionalContext, 'utf8') / 4 <= MAX_EMPTY_SESSION_TOKENS,
+        `additionalContext must be <= ${MAX_EMPTY_SESSION_TOKENS} estimated tokens`
       );
 
-      // Also verify ensemble-follower mode in an empty workspace stays <= 1,100 estimated tokens
+      // Also verify ensemble-follower mode in an empty workspace stays <= 1,220 estimated tokens
       const rainmakerPluginDir = path.join(sb.homeDir, '.claude', 'plugins', 'marketplaces', 'rainmaker');
       fs.mkdirSync(rainmakerPluginDir, { recursive: true });
       const ensRes = spawnSync(process.execPath, [sessionScript], {
@@ -908,8 +909,8 @@ describe('DealMaker Hooks, Ensemble, Ledger, Handoffs, Guard, Prompt & Installer
       assert.equal(ensRes.status, 0);
       const ensBytes = Buffer.byteLength(ensRes.stdout, 'utf8');
       assert.ok(
-        ensBytes / 4 <= 1100,
-        `Empty-workspace ensemble-follower session-start.js stdout too large: ${ensBytes} bytes (~${Math.ceil(ensBytes / 4)} tokens, limit 1100)`
+        ensBytes / 4 <= MAX_EMPTY_SESSION_TOKENS,
+        `Empty-workspace ensemble-follower session-start.js stdout too large: ${ensBytes} bytes (~${Math.ceil(ensBytes / 4)} tokens, limit ${MAX_EMPTY_SESSION_TOKENS})`
       );
     });
   });

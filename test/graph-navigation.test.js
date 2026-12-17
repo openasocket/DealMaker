@@ -130,15 +130,15 @@ function createHermeticSandbox(prefix = 'dealmaker-tooling-') {
 }
 
 describe('DealMaker Standalone Graph Navigation & SlopTimize Tooling Contract (test/graph-navigation.test.js)', () => {
-  it('includes a compact (<= 4-line) validate-environment-first lazy-load pointer for graph-navigation and SlopTimize in AGENTS.md and skills/dealmaker/SKILL.md', () => {
+  it('includes a compact (<= 5-line) validate-environment-first lazy-load pointer for graph-navigation, SlopTimize, and Micro-Spark in AGENTS.md and skills/dealmaker/SKILL.md', () => {
     for (const rel of ['AGENTS.md', 'skills/dealmaker/SKILL.md']) {
       const content = readRepoFile(rel);
       const section = extractGraphNavSection(content);
       const lines = section.split(/\r?\n/);
 
       assert.ok(
-        lines.length <= 4,
-        `${rel} graph navigation & SlopTimize pointer must be <= 4 lines (got ${lines.length})`
+        lines.length <= 5,
+        `${rel} graph navigation, SlopTimize & Micro-Spark pointer must be <= 5 lines (got ${lines.length})`
       );
 
       // Graph navigation contract
@@ -196,6 +196,59 @@ describe('DealMaker Standalone Graph Navigation & SlopTimize Tooling Contract (t
       extractGraphNavSection(readRepoFile('skills/dealmaker/SKILL.md')),
       'AGENTS.md and skills/dealmaker/SKILL.md tooling pointer must match byte-for-byte'
     );
+  });
+
+  it('includes a zero-bloat (<= 480 B) standalone Micro-Spark hook covering gate, WHEN, and HOW in AGENTS.md and skills/dealmaker/SKILL.md', () => {
+    for (const rel of ['AGENTS.md', 'skills/dealmaker/SKILL.md']) {
+      const section = extractGraphNavSection(readRepoFile(rel));
+      const microSparkLine = section.split(/\r?\n/).find((line) => line.startsWith('- **Micro-Spark:**'));
+      assert.ok(microSparkLine, `${rel} must include a - **Micro-Spark:** lazy-load bullet`);
+
+      const byteLen = Buffer.byteLength(microSparkLine, 'utf8');
+      assert.ok(
+        byteLen <= 480,
+        `${rel} Micro-Spark bullet must stay <= 480 UTF-8 bytes (got ${byteLen}B)`
+      );
+
+      // Gate & zero-bloat skip
+      assert.ok(microSparkLine.includes('CREW_MICROSPARK!=off'), `${rel} must check CREW_MICROSPARK!=off`);
+      assert.ok(
+        microSparkLine.includes('CREW_MICROSPARK_STANDALONE!=0'),
+        `${rel} must check CREW_MICROSPARK_STANDALONE!=0`
+      );
+      assert.ok(
+        microSparkLine.includes('$CREW_CONFIG_DIR/microspark.json'),
+        `${rel} must reference $CREW_CONFIG_DIR/microspark.json`
+      );
+      assert.ok(
+        microSparkLine.includes('crew-flashmob microspark persona-contract --persona dealmaker --json'),
+        `${rel} must reference persona-contract CLI check`
+      );
+      assert.match(microSparkLine, /0-token skip/i, `${rel} must specify 0-token skip when disabled/absent/trivial`);
+
+      // WHEN to use (DealMaker triggers + Wave 1)
+      assert.match(microSparkLine, /\bWhen:/, `${rel} must state WHEN to use Micro-Spark`);
+      assert.match(microSparkLine, /packaging/i, `${rel} must include B2B packaging trigger`);
+      assert.match(microSparkLine, /objections/i, `${rel} must include buyer objections trigger`);
+      assert.match(microSparkLine, /positioning/i, `${rel} must include positioning trigger`);
+      assert.match(microSparkLine, /Wave 1/, `${rel} must state Wave 1 eligibility`);
+
+      // HOW to use (zero-tool check, SPARK_HYPOTHESIS wire format, toggle)
+      assert.match(microSparkLine, /\bHow:/, `${rel} must state HOW to use Micro-Spark`);
+      assert.match(microSparkLine, /zero-tool check/i, `${rel} must specify zero-tool first-principles check`);
+      assert.ok(
+        microSparkLine.includes('SPARK_HYPOTHESIS | id=SPK-## | breaks=A#|none | target= | hypothesis= | check='),
+        `${rel} must include canonical SPARK_HYPOTHESIS wire format`
+      );
+      assert.ok(
+        microSparkLine.includes('microspark toggle --persona dealmaker'),
+        `${rel} must include toggle command`
+      );
+      assert.ok(
+        microSparkLine.indexOf('CREW_MICROSPARK!=off') < microSparkLine.indexOf('SPARK_HYPOTHESIS'),
+        `${rel} must evaluate Micro-Spark gate BEFORE emitting SPARK_HYPOTHESIS`
+      );
+    }
   });
 
   it('(a) parses standalone --sloptimize / --no-sloptimize / --graph-nav / --no-graph-nav CLI flags and rejects invalid values fail-closed', () => {

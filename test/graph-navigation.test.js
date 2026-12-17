@@ -226,12 +226,17 @@ describe('DealMaker Standalone Graph Navigation & SlopTimize Tooling Contract (t
       );
       assert.match(microSparkLine, /0-token skip/i, `${rel} must specify 0-token skip when disabled/absent/trivial`);
 
-      // WHEN to use (DealMaker triggers + Wave 1)
+      // WHEN to use (DealMaker triggers + Wave 1 eligible / Wave 2 ineligible)
       assert.match(microSparkLine, /\bWhen:/, `${rel} must state WHEN to use Micro-Spark`);
-      assert.match(microSparkLine, /packaging/i, `${rel} must include B2B packaging trigger`);
-      assert.match(microSparkLine, /objections/i, `${rel} must include buyer objections trigger`);
+      assert.match(microSparkLine, /B2B packaging/i, `${rel} must include B2B packaging trigger`);
+      assert.match(microSparkLine, /buyer objections/i, `${rel} must include buyer objections trigger`);
       assert.match(microSparkLine, /positioning/i, `${rel} must include positioning trigger`);
-      assert.match(microSparkLine, /Wave 1/, `${rel} must state Wave 1 eligibility`);
+      assert.match(microSparkLine, /\(Wave 1\)/, `${rel} must state Wave 1 eligibility`);
+      assert.doesNotMatch(
+        microSparkLine,
+        /\bWave\s*2\b/i,
+        `${rel} must not claim Wave 2 eligibility (DealMaker allowedInWave2Sharpen is false)`
+      );
 
       // HOW to use (zero-tool check, SPARK_HYPOTHESIS wire format, toggle)
       assert.match(microSparkLine, /\bHow:/, `${rel} must state HOW to use Micro-Spark`);

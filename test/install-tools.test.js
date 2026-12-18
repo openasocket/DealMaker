@@ -875,5 +875,97 @@ describe('DealMaker Cross-Platform Local CLI Installer (scripts/install-tools.js
       assert.equal(asyncReport.results[0].status, 'delegated-to-flashmob');
       assert.equal(asyncReport.summary.delegatedToFlashmob, 1);
     });
+
+    it('probes crew-graph --version offline against MIN_CREW_GRAPH_VERSION=0.4.0, plans --upgrade (cargo --force), hints crew-flashmob graph upgrade, and hard-blocks --enclave', (t) => {
+      const sb = makeSandbox(t);
+      assert.equal(installer.MIN_CREW_GRAPH_VERSION, '0.4.0');
+      assert.equal(installer.TOOL_CATALOG['crew-graph'].minVersion, '0.4.0');
+      assert.equal(installer.compareSemver('0.3.2', '0.4.0'), -1);
+      assert.equal(installer.compareSemver('0.4.0', '0.4.0'), 0);
+      assert.equal(installer.compareSemver('0.4.1', '0.4.0'), 1);
+
+      const outdatedSpawn = () => ({ status: 0, stdout: 'crew-graph 0.3.1\n', stderr: '' });
+      const currentSpawn = () => ({ status: 0, stdout: 'crew-graph 0.4.0\n', stderr: '' });
+
+      // 1. Solo mode outdated detection + --upgrade hint
+      const soloCheck = installer.resolveInstallPlan({
+        env: sb.env,
+        tools: ['crew-graph'],
+        platform: 'darwin',
+        arch: 'arm64',
+        managers: { cargo: '/opt/cargo/bin/cargo' },
+        installedTools: { 'crew-graph': '/usr/local/bin/crew-graph' },
+        graphOwnership: { owner: 'dealmaker', ownedByFlashmob: false, canWriteGraph: true },
+        versionSpawnFn: outdatedSpawn,
+      });
+      assert.equal(soloCheck.outdatedCount, 1);
+      assert.equal(soloCheck.items[0].installedVersion, '0.3.1');
+      assert.equal(soloCheck.items[0].minVersion, '0.4.0');
+      assert.equal(soloCheck.items[0].outdated, true);
+      assert.equal(soloCheck.items[0].action, 'already-installed');
+      assert.match(soloCheck.items[0].note, /--upgrade/);
+      assert.match(soloCheck.items[0].note, /crew-flashmob graph upgrade/);
+
+      // 2. Solo mode --upgrade injects --force for cargo fallback and reports would-upgrade in dry-run
+      const upgradePlan = installer.resolveInstallPlan({
+        env: sb.env,
+        tools: ['crew-graph'],
+        platform: 'darwin',
+        arch: 'arm64',
+        upgrade: true,
+        managers: { cargo: '/opt/cargo/bin/cargo' },
+        installedTools: { 'crew-graph': '/usr/local/bin/crew-graph' },
+        graphOwnership: { owner: 'dealmaker', ownedByFlashmob: false, canWriteGraph: true },
+        versionSpawnFn: outdatedSpawn,
+      });
+      assert.equal(upgradePlan.items[0].action, 'upgrade');
+      assert.ok(upgradePlan.items[0].args.includes('--force'));
+      const dryUpgrade = installer.runInstaller({ plan: upgradePlan, mode: 'dry-run', dryRun: true });
+      assert.equal(dryUpgrade.results[0].status, 'would-upgrade');
+
+      // 3. --enclave hard-blocks --upgrade with zero remote spawns
+      const enclaveUpgrade = installer.resolveInstallPlan({
+        env: sb.env,
+        tools: ['crew-graph'],
+        platform: 'darwin',
+        arch: 'arm64',
+        upgrade: true,
+        enclave: true,
+        managers: { cargo: '/opt/cargo/bin/cargo' },
+        installedTools: { 'crew-graph': '/usr/local/bin/crew-graph' },
+        graphOwnership: { owner: 'dealmaker', ownedByFlashmob: false, canWriteGraph: true },
+        versionSpawnFn: outdatedSpawn,
+      });
+      assert.equal(enclaveUpgrade.items[0].action, 'enclave-offline-check-only');
+      assert.match(enclaveUpgrade.items[0].note, /upgrade disabled/i);
+
+      // 4. Delegated crew-flashmob owner surfaces crew-flashmob graph upgrade when outdated
+      const delegatedOutdated = installer.resolveInstallPlan({
+        env: sb.env,
+        tools: ['crew-graph'],
+        platform: 'darwin',
+        arch: 'arm64',
+        installedTools: { 'crew-graph': '/usr/local/bin/crew-graph' },
+        graphOwnership: { owner: 'crew-flashmob', ownedByFlashmob: true, canWriteGraph: false },
+        versionSpawnFn: outdatedSpawn,
+      });
+      assert.equal(delegatedOutdated.items[0].action, 'delegated-to-flashmob');
+      assert.equal(delegatedOutdated.items[0].outdated, true);
+      assert.equal(delegatedOutdated.items[0].command, 'crew-flashmob graph upgrade');
+
+      // 5. Current version (>= 0.4.0) is not flagged outdated
+      const currentCheck = installer.resolveInstallPlan({
+        env: sb.env,
+        tools: ['crew-graph'],
+        platform: 'darwin',
+        arch: 'arm64',
+        installedTools: { 'crew-graph': '/usr/local/bin/crew-graph' },
+        graphOwnership: { owner: 'dealmaker', ownedByFlashmob: false, canWriteGraph: true },
+        versionSpawnFn: currentSpawn,
+      });
+      assert.equal(currentCheck.items[0].installedVersion, '0.4.0');
+      assert.equal(currentCheck.items[0].outdated, false);
+      assert.equal(currentCheck.outdatedCount, undefined);
+    });
   });
 });

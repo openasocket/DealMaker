@@ -28,6 +28,7 @@ const WINDOWS_SAFE_PATHEXT_LIST = ['.EXE', '.COM', '.CMD', '.BAT'];
 const WINDOWS_SAFE_PATHEXT_SET = new Set(WINDOWS_SAFE_PATHEXT_LIST);
 
 const CREW_GRAPH_BINARY = 'crew-graph';
+const MIN_CREW_GRAPH_VERSION = '0.4.0';
 const CREW_GRAPH_REPO_URL = 'https://github.com/openasocket/crew-graph';
 const CREW_GRAPH_RELEASE_BASE_URL = `${CREW_GRAPH_REPO_URL}/releases/latest/download`;
 const FLASHMOB_OWNER = 'crew-flashmob';
@@ -897,6 +898,7 @@ function evaluateToolingRuntime(options = {}) {
       ownedByFlashmob: ownership.ownedByFlashmob,
       canWriteGraph: ownership.canWriteGraph,
       recommendedRefreshCommand: ownership.recommendedRefreshCommand,
+      recommendedBuildCommand: ownership.recommendedBuildCommand,
     },
   };
 }
@@ -975,6 +977,7 @@ function formatToolingDirective(runtime) {
 module.exports = {
   VALID_TOOLING_MODES,
   CREW_GRAPH_BINARY,
+  MIN_CREW_GRAPH_VERSION,
   CREW_GRAPH_REPO_URL,
   CREW_GRAPH_RELEASE_BASE_URL,
   FLASHMOB_OWNER,

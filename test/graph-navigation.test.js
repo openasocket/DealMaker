@@ -141,30 +141,40 @@ describe('DealMaker Standalone Graph Navigation & SlopTimize Tooling Contract (t
         `${rel} graph navigation, SlopTimize & Micro-Spark pointer must be <= 5 lines (got ${lines.length})`
       );
 
-      // Graph navigation contract
-      assert.match(section, /Skip for non-code/i, `${rel} must explicitly skip non-code GTM/sales work`);
-      assert.match(section, /unconfigured repos/i, `${rel} must explicitly skip unconfigured repos`);
-      assert.match(section, /skip cleanly/i, `${rel} must instruct clean fallback when unconfigured`);
-      assert.ok(section.includes('CREW_GRAPH_NAVIGATION_MODE!=disabled'), `${rel} must honor CREW_GRAPH_NAVIGATION_MODE!=disabled`);
-      assert.ok(section.includes('command -v crew-graph st'), `${rel} must validate binaries via command -v crew-graph st`);
-      assert.ok(section.includes('test -f .crew/graph.json'), `${rel} must check .crew/graph.json`);
-      assert.ok(section.includes('st graph stats'), `${rel} must allow verified st graph stats check`);
-      assert.ok(section.includes('graph-owner.json'), `${rel} must check $CREW_CONFIG_DIR/graph-owner.json`);
-      assert.ok(section.includes('owner=crew-flashmob'), `${rel} must defer to crew-flashmob when owned`);
-      assert.ok(section.includes('crew-flashmob graph refresh'), `${rel} must point to crew-flashmob graph refresh when delegated`);
+      // Graph navigation contract (non-self-defeating bootstrap + GRAPH-ABSENT signaling)
+      const graphLine = lines.find((line) => line.startsWith('- **Graph nav:**'));
+      assert.ok(graphLine, `${rel} must include a - **Graph nav:** lazy-load bullet`);
+      assert.match(graphLine, /Skip non-code/i, `${rel} must explicitly skip non-code GTM/sales work`);
+      assert.match(graphLine, /1-file|single-file/i, `${rel} must explicitly skip trivial single-file edits`);
+      assert.match(graphLine, /literal-grep/i, `${rel} must explicitly skip literal-grep tasks`);
+      assert.ok(graphLine.includes('CREW_GRAPH_NAVIGATION_MODE=disabled'), `${rel} must honor CREW_GRAPH_NAVIGATION_MODE=disabled`);
+      assert.ok(graphLine.includes('command -v crew-graph'), `${rel} must validate crew-graph via command -v crew-graph`);
+      assert.equal(
+        graphLine.includes('test -f .crew/graph.json'),
+        false,
+        `${rel} must NOT AND test -f .crew/graph.json before bootstrapping (avoids self-defeating chicken-and-egg skip)`
+      );
+      assert.match(graphLine, /bootstrap missing `\.crew\/graph\.json`/i, `${rel} must bootstrap missing .crew/graph.json on code repos`);
+      assert.ok(graphLine.includes('graph-owner.json'), `${rel} must check $CREW_CONFIG_DIR/graph-owner.json`);
+      assert.ok(graphLine.includes('owner=crew-flashmob'), `${rel} must defer to crew-flashmob when owned`);
+      assert.ok(graphLine.includes('crew-flashmob graph build'), `${rel} must bootstrap via crew-flashmob graph build when delegated`);
       assert.ok(
-        section.includes('crew-graph build --json --owner dealmaker --respect-owner'),
+        graphLine.includes('crew-graph build --json --owner dealmaker --respect-owner'),
         `${rel} must pass --owner dealmaker --respect-owner in solo mode`
       );
-      assert.equal(section.includes('rustygraphify'), false, `${rel} must not reference private rustygraphify`);
-      assert.ok(section.includes('graph-navigation.md'), `${rel} must reference graph-navigation.md`);
-      assert.ok(section.includes('$CREW_GRAPH_NAVIGATION_PROMPT'), `${rel} must reference $CREW_GRAPH_NAVIGATION_PROMPT`);
       assert.ok(
-        section.includes('executiveModel.graphNavigationPromptPath'),
+        graphLine.includes('GRAPH-ABSENT: reason=<...>'),
+        `${rel} must emit 1-line GRAPH-ABSENT: reason=<...> when graph is skipped/missing/failed on code repos`
+      );
+      assert.equal(section.includes('rustygraphify'), false, `${rel} must not reference private rustygraphify`);
+      assert.ok(graphLine.includes('graph-navigation.md'), `${rel} must reference graph-navigation.md`);
+      assert.ok(graphLine.includes('$CREW_GRAPH_NAVIGATION_PROMPT'), `${rel} must reference $CREW_GRAPH_NAVIGATION_PROMPT`);
+      assert.ok(
+        graphLine.includes('executiveModel.graphNavigationPromptPath'),
         `${rel} must reference executiveModel.graphNavigationPromptPath`
       );
       assert.ok(
-        section.includes('$CREW_CONFIG_DIR/registry.json'),
+        graphLine.includes('$CREW_CONFIG_DIR/registry.json'),
         `${rel} must reference $CREW_CONFIG_DIR/registry.json`
       );
 
@@ -180,10 +190,14 @@ describe('DealMaker Standalone Graph Navigation & SlopTimize Tooling Contract (t
       );
       assert.match(section, /zero `st` prefixing/i, `${rel} must require zero st prefixing on opt-out/absence`);
 
-      // Validation MUST precede lazy-load instruction for both guides
+      // Validation MUST precede bootstrap and lazy-load instruction for both guides
       assert.ok(
-        section.indexOf('command -v crew-graph st') < section.indexOf('graph-navigation.md'),
-        `${rel} must validate environment BEFORE lazy-loading graph-navigation.md`
+        graphLine.indexOf('command -v crew-graph') < graphLine.indexOf('bootstrap missing `.crew/graph.json`'),
+        `${rel} must check command -v crew-graph BEFORE bootstrapping .crew/graph.json`
+      );
+      assert.ok(
+        graphLine.indexOf('bootstrap missing `.crew/graph.json`') < graphLine.indexOf('graph-navigation.md'),
+        `${rel} must bootstrap missing .crew/graph.json BEFORE lazy-loading graph-navigation.md`
       );
       assert.ok(
         section.indexOf('ST_DISABLED!=1') < section.indexOf('sloptimize.md'),

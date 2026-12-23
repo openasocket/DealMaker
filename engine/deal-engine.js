@@ -42,6 +42,13 @@ const evidenceMod = require('./evidence-loader');
 const auditorsMod = require('./gate-auditors');
 const datasetsMod = require('./datasets');
 const connectorsMod = require('./connectors');
+const {
+  encodeToon,
+  capToonPayload,
+  parseOutputFormatFlag,
+  resolveCliOutputFormat,
+  ToonFormatError,
+} = require('./toon-format');
 
 const {
   loadConnectorTemplates,
@@ -248,7 +255,10 @@ function buildDatasetOptions(options = {}, input = {}, evidence = null) {
     enclaveId,
     findBinary: options.findBinary,
     execFileSync: options.execFileSync,
-    maxBytes: options.maxOutputBytes || MAX_ENGINE_OUTPUT_BYTES,
+    maxBytes:
+      options.outputFormat === 'toon'
+        ? 256 * 1024
+        : (options.maxOutputBytes || MAX_ENGINE_OUTPUT_BYTES),
     timeoutMs: options.timeoutMs,
   };
 }
@@ -3124,7 +3134,10 @@ function runDatasetsCommand(input = {}, options = {}) {
       code: options.code !== undefined ? options.code : data.code,
       sql: options.sql !== undefined ? options.sql : data.sql,
       regulatedOnly: Boolean(options.regulatedOnly || data.regulatedOnly),
-      maxBytes: options.out ? 256 * 1024 : (options.maxOutputBytes || MAX_ENGINE_OUTPUT_BYTES),
+      maxBytes:
+        options.out || options.outputFormat === 'toon'
+          ? 256 * 1024
+          : (options.maxOutputBytes || MAX_ENGINE_OUTPUT_BYTES),
     })
   );
 
@@ -3445,6 +3458,7 @@ function parseCliArgs(argv) {
     command: null,
     subargs: [],
     json: false,
+    toon: false,
     cwd: process.cwd(),
     inputFile: null,
     inputJson: null,
@@ -3508,6 +3522,11 @@ function parseCliArgs(argv) {
     }
     if (token === '--json') {
       opts.json = true;
+      i += 1;
+      continue;
+    }
+    if (token === '--toon') {
+      opts.toon = true;
       i += 1;
       continue;
     }
@@ -3686,6 +3705,8 @@ function formatHelpText() {
     '',
     'Options:',
     '  --json                   Emit compact JSON to stdout (capped at <= 8192 bytes)',
+    '  --format <json|toon>     Stdout format: json (default) or toon (<= 8192B); export-proposal also accepts md|both',
+    '  --toon                   Shorthand for --format toon (encode-only tabular TOON stdout, <= 8192 bytes)',
     '  --cwd <dir>              Workspace root directory (default: process.cwd())',
     '  --input <file>           Workspace-contained JSON input file',
     '  --input-json <json>      Inline JSON object payload',
@@ -3694,7 +3715,6 @@ function formatHelpText() {
     '  --compartment <name>     Compartment: commercial | cmmc | finsec | hipaa',
     '  --enclave-id <slug>      Regulated enclave identifier slug',
     '  --framework <name>       Questionnaire framework: sig-lite | csa-caiq | hecvat',
-    '  --format <md|json|both>  Export format for proposal/questionnaire artifacts',
     '  --dataset <id>           Dataset ID: compliance-rubrics | csa-caiq-sig-lite | naics-sic-firmographics',
     '  --q <term>               Search query term for datasets query',
     '  --limit <n>              Max result rows per page (default 10-15, max 50)',
@@ -3714,6 +3734,41 @@ function formatHelpText() {
   ].join('\n');
 }
 
+function resolveDealEngineFormats(parsed) {
+  const cmd = parsed.command || '';
+  const rawFormat = parsed.format;
+  const normFormat =
+    rawFormat !== undefined && rawFormat !== null ? String(rawFormat).trim().toLowerCase() : null;
+
+  if (
+    cmd === 'export-proposal' &&
+    (normFormat === 'md' || normFormat === 'markdown' || normFormat === 'both')
+  ) {
+    const stdoutFormat = resolveCliOutputFormat({
+      format: undefined,
+      toon: parsed.toon,
+      json: parsed.json,
+    });
+    return { stdoutFormat, exportFormat: normFormat };
+  }
+  if (cmd === 'autofill-questionnaire' && (normFormat === 'md' || normFormat === 'markdown')) {
+    const stdoutFormat = resolveCliOutputFormat({
+      format: undefined,
+      toon: parsed.toon,
+      json: parsed.json,
+    });
+    return { stdoutFormat, exportFormat: normFormat };
+  }
+
+  const stdoutFormat = resolveCliOutputFormat({
+    format: rawFormat,
+    toon: parsed.toon,
+    json: parsed.json,
+  });
+  const exportFormat = stdoutFormat === 'toon' ? undefined : normFormat === 'json' ? 'json' : undefined;
+  return { stdoutFormat, exportFormat };
+}
+
 function runCommand(command, input = {}, options = {}) {
   const cmd = String(command || '').trim().toLowerCase();
   const handler = ENGINE_COMMANDS[cmd];
@@ -3724,13 +3779,38 @@ function runCommand(command, input = {}, options = {}) {
     err.exitCode = 2;
     throw err;
   }
-  const result = handler(input, options);
+  const outputFormat =
+    options.outputFormat !== undefined && options.outputFormat !== null
+      ? parseOutputFormatFlag(options.outputFormat)
+      : 'json';
+  const maxBytes = options.maxOutputBytes || MAX_ENGINE_OUTPUT_BYTES;
+  const handlerOpts =
+    outputFormat === 'toon' ? Object.assign({}, options, { outputFormat: 'toon' }) : options;
+  const result = handler(input, handlerOpts);
+  if (outputFormat === 'toon') {
+    const rawToonBytes = Buffer.byteLength(encodeToon(result), 'utf8');
+    const toon = capToonPayload(result, maxBytes);
+    const bytes = Buffer.byteLength(toon, 'utf8');
+    return {
+      result,
+      outputFormat: 'toon',
+      budgeted: {
+        format: 'toon',
+        toon,
+        output: toon,
+        bytes,
+        truncated: rawToonBytes > maxBytes,
+        payload: result,
+      },
+    };
+  }
   const budgeted = enforceOutputBudget(result, {
-    maxBytes: options.maxOutputBytes || MAX_ENGINE_OUTPUT_BYTES,
+    maxBytes,
     artifactPath: result && result.artifactPath ? result.artifactPath : null,
   });
   return {
     result,
+    outputFormat: 'json',
     budgeted,
   };
 }
@@ -3739,8 +3819,10 @@ function main(argv = process.argv.slice(2)) {
   // Reserve 1 byte for trailing newline so total stdout/stderr frame stays strictly <= MAX_ENGINE_OUTPUT_BYTES
   const cliMaxJsonBytes = MAX_ENGINE_OUTPUT_BYTES - 1;
   let parsed;
+  let formatResolution;
   try {
     parsed = parseCliArgs(argv);
+    formatResolution = resolveDealEngineFormats(parsed);
   } catch (err) {
     const safeMsg = sanitizeText(err.message, { maxLength: 320 });
     const out = enforceOutputBudget(
@@ -3756,18 +3838,20 @@ function main(argv = process.argv.slice(2)) {
     return 2;
   }
 
+  const { stdoutFormat, exportFormat } = formatResolution;
+
   if (parsed.help || !parsed.command) {
-    if (parsed.json) {
-      const out = enforceOutputBudget(
-        {
-          ok: true,
-          command: 'help',
-          engineVersion: ENGINE_VERSION,
-          capabilities: Object.keys(ENGINE_COMMANDS),
-          maxOutputBytes: MAX_ENGINE_OUTPUT_BYTES,
-        },
-        { maxBytes: cliMaxJsonBytes }
-      );
+    const helpPayload = {
+      ok: true,
+      command: 'help',
+      engineVersion: ENGINE_VERSION,
+      capabilities: Object.keys(ENGINE_COMMANDS),
+      maxOutputBytes: MAX_ENGINE_OUTPUT_BYTES,
+    };
+    if (stdoutFormat === 'toon') {
+      process.stdout.write(`${capToonPayload(helpPayload, cliMaxJsonBytes)}\n`);
+    } else if (parsed.json || (parsed.format && String(parsed.format).trim().toLowerCase() === 'json')) {
+      const out = enforceOutputBudget(helpPayload, { maxBytes: cliMaxJsonBytes });
       process.stdout.write(`${out.json}\n`);
     } else {
       process.stdout.write(`${formatHelpText()}\n`);
@@ -3784,7 +3868,8 @@ function main(argv = process.argv.slice(2)) {
       compartment: parsed.compartment,
       enclaveId: parsed.enclaveId,
       framework: parsed.framework,
-      format: parsed.format,
+      format: exportFormat,
+      outputFormat: stdoutFormat,
       dataset: parsed.dataset,
       q: parsed.q,
       limit: parsed.limit,
@@ -3804,13 +3889,19 @@ function main(argv = process.argv.slice(2)) {
       strictSymlinks: false,
       maxOutputBytes: cliMaxJsonBytes,
     });
-    process.stdout.write(`${budgeted.json}\n`);
+    const rendered = stdoutFormat === 'toon' ? budgeted.toon : budgeted.json;
+    process.stdout.write(`${rendered}\n`);
     if (result && result.ok === false) {
       return Number.isInteger(result.exitCode) ? result.exitCode : 1;
     }
     return 0;
   } catch (err) {
-    const exitCode = Number.isInteger(err && err.exitCode) ? err.exitCode : 1;
+    const exitCode =
+      err instanceof ToonFormatError
+        ? 2
+        : Number.isInteger(err && err.exitCode)
+          ? err.exitCode
+          : 1;
     const safeMsg = sanitizeText((err && err.message) || 'Deal engine execution failed', {
       maxLength: 320,
     });
@@ -3860,6 +3951,7 @@ module.exports = {
   runConnectorsCommand,
   getStatus,
   parseCliArgs,
+  resolveDealEngineFormats,
   runCommand,
   main,
 };

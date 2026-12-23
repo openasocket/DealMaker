@@ -27,6 +27,13 @@ const {
 const ledgerMod = require('../hooks/ledger');
 const memoryMod = require('../hooks/memory');
 const evidenceMod = require('./evidence-loader');
+const {
+  MAX_TOON_OUTPUT_BYTES,
+  capToonPayload,
+  capJsonPayload,
+  resolveCliOutputFormat,
+  ToonFormatError,
+} = require('./toon-format');
 
 const {
   DEAL_STAGES,
@@ -2265,6 +2272,168 @@ function verifyObjections(input = {}, options = {}) {
   };
 }
 
+const AUDITOR_COMMANDS = Object.freeze({
+  'lint-outreach': lintOutreach,
+  'audit-pipeline': auditPipeline,
+  'verify-objections': verifyObjections,
+});
+
+function parseCliArgs(argv) {
+  const args = Array.isArray(argv) ? argv : [];
+  const opts = {
+    command: null,
+    json: false,
+    toon: false,
+    format: undefined,
+    cwd: process.cwd(),
+    inputFile: null,
+    inputJson: null,
+    enclave: false,
+    compartment: undefined,
+    enclaveId: undefined,
+    help: false,
+  };
+  const valueFlags = new Set(['--cwd', '--input', '--input-json', '--format', '--compartment', '--enclave-id']);
+
+  const assign = (flag, val) => {
+    if (flag === '--cwd') opts.cwd = val;
+    else if (flag === '--input') opts.inputFile = val;
+    else if (flag === '--input-json') opts.inputJson = val;
+    else if (flag === '--format') opts.format = val;
+    else if (flag === '--compartment') opts.compartment = val;
+    else if (flag === '--enclave-id') opts.enclaveId = val;
+  };
+
+  for (let i = 0; i < args.length; i += 1) {
+    const token = String(args[i]);
+    if (token === '--help' || token === '-h') { opts.help = true; continue; }
+    if (token === '--json') { opts.json = true; continue; }
+    if (token === '--toon') { opts.toon = true; continue; }
+    if (token === '--enclave') { opts.enclave = true; continue; }
+    if (token.startsWith('--enclave=')) {
+      const val = token.slice('--enclave='.length).trim();
+      opts.enclave = val || true;
+      continue;
+    }
+    const eqIdx = token.indexOf('=');
+    if (token.startsWith('--') && eqIdx > 2) {
+      const flag = token.slice(0, eqIdx);
+      if (!valueFlags.has(flag)) throw new Error(`Unknown CLI flag: ${flag}`);
+      assign(flag, token.slice(eqIdx + 1));
+      continue;
+    }
+    if (valueFlags.has(token)) {
+      if (i + 1 >= args.length) throw new Error(`Missing value for CLI flag: ${token}`);
+      assign(token, String(args[i + 1]));
+      i += 1;
+      continue;
+    }
+    if (token.startsWith('-')) throw new Error(`Unknown CLI flag: ${token}`);
+    if (!opts.command) opts.command = token.trim().toLowerCase();
+    else throw new Error(`Unexpected positional argument: ${token}`);
+  }
+  return opts;
+}
+
+function formatAuditorHelpText() {
+  return [
+    'DealMaker Deterministic Gate Auditors (engine/gate-auditors.js)',
+    '',
+    'Usage:',
+    '  node engine/gate-auditors.js <lint-outreach|audit-pipeline|verify-objections> [options]',
+    '',
+    'Options:',
+    '  --json                 Emit compact JSON to stdout (default, <= 8192 bytes)',
+    '  --format <json|toon>   Stdout format: json or toon (encode-only tabular TOON, <= 8192 bytes)',
+    '  --toon                 Shorthand for --format toon',
+    '  --cwd <dir>            Workspace root directory (default: process.cwd())',
+    '  --input <file>         Workspace-contained relative JSON input file',
+    '  --input-json <json>    Inline JSON object payload',
+    '  --enclave              Enable regulated enclave isolation posture',
+    '  --compartment <name>   Compartment: commercial | cmmc | finsec | hipaa',
+    '  --enclave-id <slug>    Regulated enclave identifier slug',
+    '  --help, -h             Show this help text',
+  ].join('\n');
+}
+
+function main(argv = process.argv.slice(2)) {
+  const cliMaxBytes = MAX_TOON_OUTPUT_BYTES - 1;
+  let parsed;
+  let outputFormat;
+  try {
+    parsed = parseCliArgs(argv);
+    outputFormat = resolveCliOutputFormat({
+      format: parsed.format,
+      toon: parsed.toon,
+      json: parsed.json,
+    });
+  } catch (err) {
+    const safeMsg = sanitizeText((err && err.message) || 'Invalid CLI arguments', { maxLength: 320 });
+    process.stderr.write(`${capJsonPayload({ ok: false, command: null, error: safeMsg, externalMessageStatus: EXTERNAL_MESSAGE_LOCK }, cliMaxBytes)}\n`);
+    return 2;
+  }
+
+  if (parsed.help || !parsed.command) {
+    const helpPayload = {
+      ok: true,
+      command: 'help',
+      capabilities: Object.keys(AUDITOR_COMMANDS),
+      maxOutputBytes: MAX_TOON_OUTPUT_BYTES,
+    };
+    if (outputFormat === 'toon') {
+      process.stdout.write(`${capToonPayload(helpPayload, cliMaxBytes)}\n`);
+    } else if (parsed.json || (parsed.format && String(parsed.format).trim().toLowerCase() === 'json')) {
+      process.stdout.write(`${capJsonPayload(helpPayload, cliMaxBytes)}\n`);
+    } else {
+      process.stdout.write(`${formatAuditorHelpText()}\n`);
+    }
+    return parsed.help ? 0 : 2;
+  }
+
+  const handler = AUDITOR_COMMANDS[parsed.command];
+  if (!handler) {
+    const safeMsg = sanitizeText(`Unknown command "${parsed.command}". Expected: ${Object.keys(AUDITOR_COMMANDS).join(', ')}`, { maxLength: 240 });
+    process.stderr.write(`${capJsonPayload({ ok: false, command: parsed.command, error: safeMsg, externalMessageStatus: EXTERNAL_MESSAGE_LOCK }, cliMaxBytes)}\n`);
+    return 2;
+  }
+
+  try {
+    if (parsed.inputFile && parsed.inputJson !== null) {
+      throw new Error('Specify either --input <file> or --input-json <json>, not both');
+    }
+    let input = {};
+    if (parsed.inputJson !== null) {
+      const obj = JSON.parse(parsed.inputJson);
+      if (!isPlainObject(obj)) throw new Error('Expected JSON object for --input-json');
+      input = obj;
+    } else if (parsed.inputFile) {
+      const res = readSafeWorkspaceJson(parsed.cwd, parsed.inputFile, { label: '--input file' });
+      if (!res.exists) throw new Error(`Input file not found: ${toPosixRel(parsed.inputFile)}`);
+      input = res.data;
+    }
+    const result = handler(input, {
+      cwd: parsed.cwd,
+      enclave: parsed.enclave,
+      compartment: parsed.compartment,
+      enclaveId: parsed.enclaveId,
+    });
+    const rendered = outputFormat === 'toon'
+      ? capToonPayload(result, cliMaxBytes)
+      : capJsonPayload(result, cliMaxBytes);
+    process.stdout.write(`${rendered}\n`);
+    return result && result.ok === false ? 1 : 0;
+  } catch (err) {
+    const exitCode = err instanceof ToonFormatError ? 2 : 1;
+    const safeMsg = sanitizeText((err && err.message) || 'Gate auditor execution failed', { maxLength: 320 });
+    process.stderr.write(`${capJsonPayload({ ok: false, command: parsed.command, error: safeMsg, externalMessageStatus: EXTERNAL_MESSAGE_LOCK }, cliMaxBytes)}\n`);
+    return exitCode;
+  }
+}
+
+if (require.main === module) {
+  process.exit(main(process.argv.slice(2)));
+}
+
 module.exports = {
   EXTERNAL_MESSAGE_LOCK,
   EXTERNAL_SEND_POLICY,
@@ -2273,9 +2442,12 @@ module.exports = {
   DISCOVERY_MAX_UNCONFIRMED_PROB,
   LATE_STAGE_MAX_PENDING_PROB,
   EDITORIAL_SLOP_PATTERNS,
+  AUDITOR_COMMANDS,
   runSlopLint,
   inspectSensitiveHygiene,
   lintOutreach,
   auditPipeline,
   verifyObjections,
+  parseCliArgs,
+  main,
 };

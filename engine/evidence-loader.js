@@ -29,6 +29,13 @@ const {
 } = require('../lib/fs-safe');
 const ledgerMod = require('../hooks/ledger');
 const memoryMod = require('../hooks/memory');
+const {
+  MAX_TOON_OUTPUT_BYTES,
+  capToonPayload,
+  capJsonPayload,
+  resolveCliOutputFormat,
+  ToonFormatError,
+} = require('./toon-format');
 
 const {
   HARD_COPY_LOCK_RECOMMENDATION,
@@ -2305,6 +2312,162 @@ function collectEvidence(options = {}) {
   };
 }
 
+function parseCliArgs(argv) {
+  const args = Array.isArray(argv) ? argv : [];
+  const opts = {
+    command: 'collect',
+    json: false,
+    toon: false,
+    format: undefined,
+    cwd: process.cwd(),
+    enclave: false,
+    compartment: undefined,
+    enclaveId: undefined,
+    strictSymlinks: false,
+    timeoutMs: undefined,
+    help: false,
+  };
+  const valueFlags = new Set(['--cwd', '--format', '--compartment', '--enclave-id', '--timeout-ms']);
+
+  const assign = (flag, val) => {
+    if (flag === '--cwd') opts.cwd = val;
+    else if (flag === '--format') opts.format = val;
+    else if (flag === '--compartment') opts.compartment = val;
+    else if (flag === '--enclave-id') opts.enclaveId = val;
+    else if (flag === '--timeout-ms') {
+      const n = Number(val);
+      if (!Number.isFinite(n) || n < 0) throw new Error(`Invalid --timeout-ms value: ${val}`);
+      opts.timeoutMs = Math.floor(n);
+    }
+  };
+
+  let seenCommand = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const token = String(args[i]);
+    if (token === '--help' || token === '-h') { opts.help = true; continue; }
+    if (token === '--json') { opts.json = true; continue; }
+    if (token === '--toon') { opts.toon = true; continue; }
+    if (token === '--strict-symlinks') { opts.strictSymlinks = true; continue; }
+    if (token === '--enclave') { opts.enclave = true; continue; }
+    if (token.startsWith('--enclave=')) {
+      const val = token.slice('--enclave='.length).trim();
+      opts.enclave = val || true;
+      continue;
+    }
+    const eqIdx = token.indexOf('=');
+    if (token.startsWith('--') && eqIdx > 2) {
+      const flag = token.slice(0, eqIdx);
+      if (!valueFlags.has(flag)) throw new Error(`Unknown CLI flag: ${flag}`);
+      assign(flag, token.slice(eqIdx + 1));
+      continue;
+    }
+    if (valueFlags.has(token)) {
+      if (i + 1 >= args.length) throw new Error(`Missing value for CLI flag: ${token}`);
+      assign(token, String(args[i + 1]));
+      i += 1;
+      continue;
+    }
+    if (token.startsWith('-')) throw new Error(`Unknown CLI flag: ${token}`);
+    const cmd = token.trim().toLowerCase();
+    if (!seenCommand && (cmd === 'collect' || cmd === 'evidence')) {
+      opts.command = cmd;
+      seenCommand = true;
+    } else {
+      throw new Error(`Unknown command or argument: ${token}`);
+    }
+  }
+  return opts;
+}
+
+function formatEvidenceHelpText() {
+  return [
+    'DealMaker Read-Only Evidence Loader (engine/evidence-loader.js)',
+    '',
+    'Usage:',
+    '  node engine/evidence-loader.js [collect] [options]',
+    '',
+    'Options:',
+    '  --json                 Emit compact JSON to stdout (default, <= 8192 bytes)',
+    '  --format <json|toon>   Stdout format: json or toon (encode-only tabular TOON, <= 8192 bytes)',
+    '  --toon                 Shorthand for --format toon',
+    '  --cwd <dir>            Workspace root directory (default: process.cwd())',
+    '  --enclave              Enable regulated enclave posture',
+    '  --compartment <name>   Compartment: commercial | cmmc | finsec | hipaa',
+    '  --enclave-id <slug>    Regulated enclave identifier slug',
+    '  --strict-symlinks      Fail closed on any symlink encountered during scan',
+    '  --timeout-ms <ms>      Wall-clock scan deadline in milliseconds (default: 15000)',
+    '  --help, -h             Show this help text',
+  ].join('\n');
+}
+
+function main(argv = process.argv.slice(2)) {
+  const cliMaxBytes = MAX_TOON_OUTPUT_BYTES - 1;
+  let parsed;
+  let outputFormat;
+  try {
+    parsed = parseCliArgs(argv);
+    outputFormat = resolveCliOutputFormat({
+      format: parsed.format,
+      toon: parsed.toon,
+      json: parsed.json,
+    });
+  } catch (err) {
+    const safeMsg = sanitizeText((err && err.message) || 'Invalid CLI arguments', { maxLength: 320 });
+    process.stderr.write(`${capJsonPayload({ ok: false, command: 'collect', error: safeMsg }, cliMaxBytes)}\n`);
+    return 2;
+  }
+
+  if (parsed.help) {
+    const helpPayload = {
+      ok: true,
+      command: 'help',
+      capabilities: ['collect'],
+      maxOutputBytes: MAX_TOON_OUTPUT_BYTES,
+    };
+    if (outputFormat === 'toon') {
+      process.stdout.write(`${capToonPayload(helpPayload, cliMaxBytes)}\n`);
+    } else if (parsed.json || (parsed.format && String(parsed.format).trim().toLowerCase() === 'json')) {
+      process.stdout.write(`${capJsonPayload(helpPayload, cliMaxBytes)}\n`);
+    } else {
+      process.stdout.write(`${formatEvidenceHelpText()}\n`);
+    }
+    return 0;
+  }
+
+  try {
+    let compartment = parsed.compartment;
+    if (
+      compartment === undefined &&
+      typeof parsed.enclave === 'string' &&
+      ALLOWED_COMPARTMENTS.includes(parsed.enclave.toLowerCase())
+    ) {
+      compartment = parsed.enclave.toLowerCase();
+    }
+    const evidence = collectEvidence({
+      cwd: parsed.cwd,
+      env: process.env,
+      compartment,
+      enclaveId: parsed.enclaveId,
+      strictSymlinks: parsed.strictSymlinks,
+      timeoutMs: parsed.timeoutMs,
+    });
+    const rendered = outputFormat === 'toon'
+      ? capToonPayload(evidence, cliMaxBytes)
+      : capJsonPayload(evidence, cliMaxBytes);
+    process.stdout.write(`${rendered}\n`);
+    return 0;
+  } catch (err) {
+    const exitCode = err instanceof ToonFormatError ? 2 : 1;
+    const safeMsg = sanitizeText((err && err.message) || 'Evidence collection failed', { maxLength: 320 });
+    process.stderr.write(`${capJsonPayload({ ok: false, command: 'collect', error: safeMsg }, cliMaxBytes)}\n`);
+    return exitCode;
+  }
+}
+
+if (require.main === module) {
+  process.exit(main(process.argv.slice(2)));
+}
+
 module.exports = {
   MAX_EVIDENCE_FILE_BYTES,
   MAX_TOTAL_EVIDENCE_BYTES,
@@ -2333,4 +2496,6 @@ module.exports = {
   applyHardCopyLock,
   collectEvidence,
   loadWorkspaceEvidence: collectEvidence,
+  parseCliArgs,
+  main,
 };

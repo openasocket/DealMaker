@@ -77,6 +77,7 @@ const REQUIRED_FILES = [
   'engine/gate-auditors.js',
   'engine/datasets.js',
   'engine/connectors.js',
+  'engine/toon-format.js',
   'connectors/templates.json',
   // Scripts
   'scripts/antigravity-mode.js',

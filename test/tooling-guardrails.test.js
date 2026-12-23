@@ -611,6 +611,7 @@ describe('DealMaker Context-Cost, Tooling Manifest, Packaging & Security Guardra
       'engine/gate-auditors.js',
       'engine/datasets.js',
       'engine/connectors.js',
+      'engine/toon-format.js',
       'connectors/templates.json',
       'scripts/install-tools.js',
       'crew-persona.json',

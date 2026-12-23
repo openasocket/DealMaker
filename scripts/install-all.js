@@ -1600,11 +1600,62 @@ function updateGrokRegistryFile(
   return prunedKeys;
 }
 
-function syncClaudeHarness({ repoRoot, version, home, env, dryRun, mirrorSkills = false }) {
-  const claudeRoot = env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
-  const binaryPath = findBinaryOnPath('claude', env);
-  const detected = Boolean(binaryPath) || lstatIfExists(claudeRoot) !== null;
+function isClaudeProfileDirectory(dirPath) {
+  try {
+    const st = fs.lstatSync(dirPath);
+    if (st.isSymbolicLink() || !st.isDirectory()) return false;
+    for (const marker of ['settings.json', '.claude.json', 'plugins', 'projects']) {
+      if (lstatIfExists(path.join(dirPath, marker)) !== null) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
 
+function discoverClaudeConfigRoots(home, env = process.env, binaryPath = null) {
+  const explicit =
+    env && typeof env.CLAUDE_CONFIG_DIR === 'string' && env.CLAUDE_CONFIG_DIR.trim()
+      ? env.CLAUDE_CONFIG_DIR.trim()
+      : '';
+  if (explicit) {
+    const root = path.resolve(explicit);
+    return lstatIfExists(root) !== null || binaryPath ? [root] : [];
+  }
+
+  const roots = [];
+  const defaultRoot = path.join(home, '.claude');
+  if (lstatIfExists(defaultRoot) !== null || binaryPath) {
+    roots.push(defaultRoot);
+  }
+
+  try {
+    const homeSt = fs.lstatSync(home);
+    if (!homeSt.isSymbolicLink() && homeSt.isDirectory()) {
+      const entries = fs.readdirSync(home).sort();
+      for (const name of entries) {
+        if (!/^\.claude-[A-Za-z0-9._-]+$/.test(name)) continue;
+        const candidate = path.join(home, name);
+        if (isClaudeProfileDirectory(candidate)) {
+          roots.push(candidate);
+        }
+      }
+    }
+  } catch {
+    // Ignore unreadable home directory
+  }
+
+  return roots;
+}
+
+function syncSingleClaudeConfigRoot({
+  repoRoot,
+  version,
+  claudeRoot,
+  dryRun,
+  mirrorSkills = false,
+  noHooks = false,
+}) {
   const marketplaceDir = path.join(claudeRoot, 'plugins', 'marketplaces', PLUGIN_ID);
   const cacheParentDir = path.join(claudeRoot, 'plugins', 'cache', PLUGIN_ID, PLUGIN_ID);
   const cacheVersionDir = path.join(cacheParentDir, version);
@@ -1612,19 +1663,6 @@ function syncClaudeHarness({ repoRoot, version, home, env, dryRun, mirrorSkills 
   const installedPath = path.join(claudeRoot, 'plugins', 'installed_plugins.json');
   const knownMarketplacesPath = path.join(claudeRoot, 'plugins', 'known_marketplaces.json');
   const standaloneSkillsDir = path.join(claudeRoot, 'skills');
-
-  if (!detected) {
-    return {
-      id: 'claude',
-      name: 'Claude Code',
-      detected: false,
-      binaryPath: null,
-      status: 'skipped',
-      targetDir: cacheVersionDir,
-      pruned: [],
-      actions: [],
-    };
-  }
 
   assertNotSymlinkIfExists(claudeRoot, 'Claude config dir');
   assertNoSymlinksUnderRoot(settingsPath, claudeRoot, 'Claude settings.json');
@@ -1694,12 +1732,16 @@ function syncClaudeHarness({ repoRoot, version, home, env, dryRun, mirrorSkills 
 
   const nowIso = new Date().toISOString();
 
-  settings.enabledPlugins[`${PLUGIN_ID}@${PLUGIN_ID}`] = true;
+  settings.enabledPlugins[`${PLUGIN_ID}@${PLUGIN_ID}`] = !noHooks;
   writeJsonAtomic(settingsPath, settings, dryRun, {
     label: 'Claude settings.json',
     boundaryDir: claudeRoot,
   });
-  actions.push(`enable ${PLUGIN_ID}@${PLUGIN_ID} in settings.json`);
+  actions.push(
+    noHooks
+      ? `keep ${PLUGIN_ID}@${PLUGIN_ID} disabled in settings.json (--no-hooks)`
+      : `enable ${PLUGIN_ID}@${PLUGIN_ID} in settings.json`
+  );
 
   const prevList = Array.isArray(installed.plugins[`${PLUGIN_ID}@${PLUGIN_ID}`])
     ? installed.plugins[`${PLUGIN_ID}@${PLUGIN_ID}`]
@@ -1731,7 +1773,55 @@ function syncClaudeHarness({ repoRoot, version, home, env, dryRun, mirrorSkills 
   });
   actions.push('update known_marketplaces.json');
 
-  const pruned = [...prunedVersions, ...skillRes.pruned];
+  return {
+    claudeRoot,
+    targetDir: cacheVersionDir,
+    pruned: [...prunedVersions, ...skillRes.pruned],
+    actions,
+  };
+}
+
+function syncClaudeHarness({ repoRoot, version, home, env, dryRun, mirrorSkills = false, noHooks = false }) {
+  const binaryPath = findBinaryOnPath('claude', env);
+  const roots = discoverClaudeConfigRoots(home, env, binaryPath);
+  const defaultClaudeRoot = path.join(home, '.claude');
+  const defaultTargetDir = path.join(defaultClaudeRoot, 'plugins', 'cache', PLUGIN_ID, PLUGIN_ID, version);
+
+  if (roots.length === 0) {
+    return {
+      id: 'claude',
+      name: 'Claude Code',
+      detected: false,
+      binaryPath: null,
+      status: 'skipped',
+      targetDir: defaultTargetDir,
+      profiles: [],
+      pruned: [],
+      actions: [],
+    };
+  }
+
+  const syncedRoots = [];
+  const allPruned = [];
+  const allActions = [];
+  for (const claudeRoot of roots) {
+    const res = syncSingleClaudeConfigRoot({
+      repoRoot,
+      version,
+      claudeRoot,
+      dryRun,
+      mirrorSkills,
+      noHooks,
+    });
+    syncedRoots.push(res);
+    allPruned.push(...res.pruned);
+    allActions.push(...res.actions);
+  }
+
+  const profiles = roots.map((r) => path.basename(r));
+  if (roots.length > 1) {
+    allActions.unshift(`sync across ${roots.length} profiles (${profiles.join(', ')})`);
+  }
 
   return {
     id: 'claude',
@@ -1739,9 +1829,10 @@ function syncClaudeHarness({ repoRoot, version, home, env, dryRun, mirrorSkills 
     detected: true,
     binaryPath,
     status: dryRun ? 'would-sync' : 'synced',
-    targetDir: cacheVersionDir,
-    pruned,
-    actions,
+    targetDir: syncedRoots[0].targetDir,
+    profiles,
+    pruned: allPruned,
+    actions: allActions,
   };
 }
 
@@ -2245,6 +2336,8 @@ function syncAllHarnesses(options = {}) {
   // autoPull defaults OFF unless explicitly opted in via pull: true or noPull: false.
   const noPull = options.noPull !== undefined ? Boolean(options.noPull) : !Boolean(options.pull);
   const mirrorSkills = Boolean(options.mirrorSkills);
+  const noHooks =
+    options.noHooks === true || String((env && env.CREW_MANAGED_INSTALL) || '').trim() === '1';
 
   // Pull BEFORE reading package version so an updated checkout is reflected in the versioned cache path.
   const pull = maybePullRepo({ repoRoot, env, dryRun, noPull });
@@ -2262,7 +2355,7 @@ function syncAllHarnesses(options = {}) {
     options.harnesses !== undefined ? options.harnesses : options.harness
   );
   const selectedSet = selectedHarnesses ? new Set(selectedHarnesses) : null;
-  const ctx = { repoRoot, version, home, env, dryRun, antigravityMode, mirrorSkills };
+  const ctx = { repoRoot, version, home, env, dryRun, antigravityMode, mirrorSkills, noHooks };
 
   const harnessRunners = [
     { id: 'claude', run: () => syncClaudeHarness(ctx) },
@@ -2283,6 +2376,7 @@ function syncAllHarnesses(options = {}) {
           env: ctx.env,
           home: ctx.home,
           dryRun: ctx.dryRun,
+          noHooks: ctx.noHooks,
           syncItems: SYNC_ITEMS,
         });
         return {
@@ -2372,6 +2466,7 @@ function syncAllHarnesses(options = {}) {
     version,
     dryRun,
     noPull,
+    noHooks,
     mirrorSkills,
     selectedHarnesses,
     antigravityMode,
@@ -2461,6 +2556,7 @@ function parseCliArgs(argv = process.argv.slice(2)) {
     dryRun: false,
     json: false,
     noPull: true,
+    noHooks: false,
     mirrorSkills: false,
     help: false,
     harnesses: null,
@@ -2474,6 +2570,7 @@ function parseCliArgs(argv = process.argv.slice(2)) {
     else if (arg === '--json') opts.json = true;
     else if (arg === '--pull') opts.noPull = false;
     else if (arg === '--no-pull') opts.noPull = true;
+    else if (arg === '--no-hooks') opts.noHooks = true;
     else if (arg === '--mirror-skills') opts.mirrorSkills = true;
     else if (arg === '--help' || arg === '-h') opts.help = true;
     else if (arg === '--harness' || arg === '--harnesses') {
@@ -2568,13 +2665,14 @@ function main() {
     process.stdout.write(
       [
         'DealMaker 9-Harness Installer & Updater (Quota Quincy)',
-        'Usage: node scripts/install-all.js [--dry-run] [--json] [--pull] [--no-pull] [--mirror-skills] [--harness <id[,id...]>] [--sloptimize[=auto|enabled|disabled]] [--no-sloptimize] [--graph-nav[=auto|enabled|disabled]] [--no-graph-nav] [--antigravity-mode=<skills|agents>] [--antigravity-skills] [--antigravity-agents]',
+        'Usage: node scripts/install-all.js [--dry-run] [--json] [--pull] [--no-pull] [--no-hooks] [--mirror-skills] [--harness <id[,id...]>] [--sloptimize[=auto|enabled|disabled]] [--no-sloptimize] [--graph-nav[=auto|enabled|disabled]] [--no-graph-nav] [--antigravity-mode=<skills|agents>] [--antigravity-skills] [--antigravity-agents]',
         '',
         'Options:',
         '  --dry-run                         Preview detected harnesses and planned updates without mutating files',
         '  --json                            Emit machine-readable JSON report covering all harnesses and tooling policy',
         '  --pull                            Opt-in git pull --ff-only origin main --tags before syncing (default: off)',
         '  --no-pull                         Skip git pull before syncing (default; kept for compatibility)',
+        '  --no-hooks                        Managed install mode: sync plugin cache/skills without enabling standalone Claude/Cursor hooks (also honored via CREW_MANAGED_INSTALL=1)',
         '  --mirror-skills                   Mirror skills/dealmaker* into ~/.claude/skills, ~/.codex/skills, and ~/.agents/skills (default: prune stale standalone copies)',
         '  --harness <id[,id...]>            Sync only selected harness(es) (repeatable/csv; alias: --harnesses; allowed: claude, codex, copilot, grok, antigravity, gemini, pi, opencode, cursor)',
         '  --sloptimize[=auto|enabled|disabled]  Configure SlopTimize (st) token-savings mode (default: CREW_SLOPTIMIZE_MODE or auto)',
@@ -2595,6 +2693,7 @@ function main() {
     report = syncAllHarnesses({
       dryRun: opts.dryRun,
       noPull: opts.noPull,
+      noHooks: opts.noHooks,
       mirrorSkills: opts.mirrorSkills,
       harnesses: opts.harnesses,
       sloptimizeMode: opts.sloptimizeMode,
@@ -2653,6 +2752,8 @@ module.exports = {
   resolveCrewConfigDir,
   loadAndValidatePersonaManifest,
   registerCrewPresence,
+  isClaudeProfileDirectory,
+  discoverClaudeConfigRoots,
   syncAllHarnesses,
   formatSyncReport,
 };

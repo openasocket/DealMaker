@@ -168,7 +168,16 @@ function mergeCursorHooksJson(existing, pluginId, pluginDir) {
   return base;
 }
 
-function syncCursorHarness({ rootDir, pluginId, version, env = process.env, home, dryRun = false, syncItems = [] }) {
+function syncCursorHarness({
+  rootDir,
+  pluginId,
+  version,
+  env = process.env,
+  home,
+  dryRun = false,
+  noHooks = false,
+  syncItems = [],
+}) {
   const safePluginId = validatePluginId(pluginId);
   const resolvedHome = home || (env && (env.HOME || env.USERPROFILE)) || os.homedir();
   const cursorRoot = resolveCursorRoot(resolvedHome, env);
@@ -201,7 +210,9 @@ function syncCursorHarness({ rootDir, pluginId, version, env = process.env, home
       pruned: [],
       targets: [cursorRoot],
       copiedCount: 0,
-      action: `would sync plugin, rules, skills, agents & hooks -> v${version}`,
+      action: noHooks
+        ? `would sync plugin, rules, skills & agents (no-hooks) -> v${version}`
+        : `would sync plugin, rules, skills, agents & hooks -> v${version}`,
     };
   }
 
@@ -223,14 +234,17 @@ function syncCursorHarness({ rootDir, pluginId, version, env = process.env, home
   assertNoSymlinksUnderRoot(hooksFile, cursorRoot, 'cursor hooks.json');
 
   // Pre-validate adapterPath and existing hooks.json fail-closed BEFORE mutating any files on disk.
-  validateAdapterPath(path.join(pluginDest, 'hooks', 'cursor-adapter.js'));
-  const existingHooks = readJsonObjectNoFollow(hooksFile, {
-    maxBytes: DEFAULT_MAX_CONFIG_BYTES,
-    label: 'cursor hooks.json',
-    allowMissing: true,
-    fallback: {},
-  });
-  const mergedHooks = mergeCursorHooksJson(existingHooks, safePluginId, pluginDest);
+  let mergedHooks = null;
+  if (!noHooks) {
+    validateAdapterPath(path.join(pluginDest, 'hooks', 'cursor-adapter.js'));
+    const existingHooks = readJsonObjectNoFollow(hooksFile, {
+      maxBytes: DEFAULT_MAX_CONFIG_BYTES,
+      label: 'cursor hooks.json',
+      allowMissing: true,
+      fallback: {},
+    });
+    mergedHooks = mergeCursorHooksJson(existingHooks, safePluginId, pluginDest);
+  }
 
   fs.mkdirSync(cursorRoot, { recursive: true });
   fs.mkdirSync(pluginDest, { recursive: true });
@@ -299,12 +313,14 @@ function syncCursorHarness({ rootDir, pluginId, version, env = process.env, home
     }
   }
 
-  // Atomically write pre-validated & merged ~/.cursor/hooks.json
-  writeJsonAtomic(hooksFile, mergedHooks, {
-    mode: 0o600,
-    label: 'cursor hooks.json',
-    boundaryDir: cursorRoot,
-  });
+  // Atomically write pre-validated & merged ~/.cursor/hooks.json unless --no-hooks / managed mode
+  if (!noHooks && mergedHooks) {
+    writeJsonAtomic(hooksFile, mergedHooks, {
+      mode: 0o600,
+      label: 'cursor hooks.json',
+      boundaryDir: cursorRoot,
+    });
+  }
 
   return {
     harness: 'Cursor',
@@ -316,7 +332,9 @@ function syncCursorHarness({ rootDir, pluginId, version, env = process.env, home
     pruned: [],
     targets: [pluginDest],
     copiedCount: items.length,
-    action: `synced plugin, rules, skills, agents & hooks -> v${version}`,
+    action: noHooks
+      ? `synced plugin, rules, skills & agents (no-hooks) -> v${version}`
+      : `synced plugin, rules, skills, agents & hooks -> v${version}`,
   };
 }
 

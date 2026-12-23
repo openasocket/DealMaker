@@ -12,15 +12,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
+  smoke:
+    name: Smoke & Compat Gate (Node 24 LTS)
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        node-version: [18, 20, 22]
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Installer dry-run smoke check
+        run: node scripts/install-all.js --dry-run --json > /dev/null
+
+      - name: Run portability & Claude config dir compat tests
+        run: node --test test/portable.test.js test/claude-config-dir-compat.test.js
+
+  test:
+    name: Test (Node ${{ matrix.node-version }})
+    needs: smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['20', '22', '24']
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4

@@ -72,7 +72,17 @@ function crewConfigDir(env = process.env) {
 }
 
 function claudeDir(env = process.env) {
-  return env.CLAUDE_CONFIG_DIR || path.join(homeDir(env), '.claude');
+  const explicit =
+    env && typeof env.CLAUDE_CONFIG_DIR === 'string' && env.CLAUDE_CONFIG_DIR.trim()
+      ? env.CLAUDE_CONFIG_DIR.trim()
+      : '';
+  return explicit ? path.resolve(explicit) : path.join(homeDir(env), '.claude');
+}
+
+function claudeDirs(env = process.env) {
+  const primary = path.resolve(claudeDir(env));
+  const fallback = path.resolve(path.join(homeDir(env), '.claude'));
+  return primary !== fallback ? [primary, fallback] : [primary];
 }
 
 function agentConfigPath(env = process.env) {
@@ -362,6 +372,7 @@ module.exports = {
   configBase,
   crewConfigDir,
   claudeDir,
+  claudeDirs,
   agentConfigPath,
   defaultLevel,
   defaultPersona,

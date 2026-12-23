@@ -646,7 +646,8 @@ describe('DealMaker Portable Repository, Manifest Parity, Assets & Hygiene (test
       ciYml.includes('node scripts/install-all.js --dry-run --json'),
       'ci.yml must run installer dry-run smoke check'
     );
-    assert.match(ciYml, /node-version:\s*\[18,\s*20,\s*22\]/);
+    assert.match(ciYml, /node-version:\s*['"]?24['"]?/);
+    assert.match(ciYml, /node-version:\s*\[\s*'20',\s*'22',\s*'24'\s*\]/);
 
     const gitignore = readRepoFile('.gitignore');
     assert.ok(gitignore.includes('.crew/flashmob/'), '.gitignore must ignore .crew/flashmob/');
